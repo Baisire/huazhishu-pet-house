@@ -1,13 +1,13 @@
 // 存档：版本号 + 主槽 + 备份槽
 // v2 新增 room（家具摆放/库存）；v3 把探险单槽升级为双槽并新增照片图鉴；
-// v4 新增 progress（引导/签到/日常任务）。
+// v4 新增 progress（引导/签到/日常任务）；v5 新增 work（玩家打工工时）。
 // 迁移链保持幂等：任何一版脏档经过 migrate 都能得到合法结构。
 window.HZ = window.HZ || {};
 
 HZ.Save = (function () {
   const KEY = 'huazhishu.save';
   const BAK = 'huazhishu.save.bak';
-  const VERSION = 4;
+  const VERSION = 5;
   const DATE_RE = /^\d{4}-\d{1,2}-\d{1,2}$/;
   const TASK_METRICS = ['feed', 'bath', 'exp', 'place', 'ad'];
 
@@ -28,6 +28,12 @@ HZ.Save = (function () {
         bonusClaimed: false
       }
     };
+  }
+
+  // 玩家打工（v5）：shifts 工时点数，updatedAt 上次结算恢复的秒级时间戳
+  function emptyWork(now) {
+    const max = (HZ.CONFIG && HZ.CONFIG.work && HZ.CONFIG.work.maxShifts) || 3;
+    return { shifts: max, updatedAt: Math.floor((now == null ? Date.now() : now) / 1000) };
   }
 
   function furnitureList() {
@@ -258,6 +264,24 @@ HZ.Save = (function () {
     return p;
   }
 
+  // ---------------- work（v5：玩家打工工时） ----------------
+
+  // 脏档兜底：shifts 收窄到 0–max 的整数；updatedAt 非数字时补当前时间
+  function normalizeWork(work) {
+    const max = (HZ.CONFIG && HZ.CONFIG.work && HZ.CONFIG.work.maxShifts) || 3;
+    const now = Math.floor(Date.now() / 1000);
+    if (!work || typeof work !== 'object' || Array.isArray(work)) {
+      return { shifts: max, updatedAt: now };
+    }
+    const n = Number(work.shifts);
+    const shifts = isFinite(n)
+      ? Math.max(0, Math.min(max, Math.floor(n)))
+      : max;
+    const t = Number(work.updatedAt);
+    const updatedAt = isFinite(t) ? t : now;
+    return { shifts: shifts, updatedAt: updatedAt };
+  }
+
   function write(state) {
     const prev = HZ.Platform.storage.get(KEY);
     if (prev) HZ.Platform.storage.set(BAK, prev);
@@ -284,8 +308,8 @@ HZ.Save = (function () {
   }
 
   // 迁移链：v0/v1 → v2 补空 room；v2 → v3 旧单槽按种类归入短/长槽、补 photos；
-  // v3 → v4 补空 progress（引导/签到/任务），旧数值全部保留。
-  // 末尾统一做幂等归一，即使版本号已经是最新也保证结构合法。
+  // v3 → v4 补空 progress（引导/签到/任务）；v4 → v5 补满 3 点工时的 work。
+  // 旧数值全部保留。末尾统一做幂等归一，即使版本号已经是最新也保证结构合法。
   function migrate(data) {
     if (!data || typeof data !== 'object') return null;
     if (typeof data.v !== 'number') data.v = 0;
@@ -307,11 +331,17 @@ HZ.Save = (function () {
       data.progress.tutorialDone = true;
       data.v = 4;
     }
+    if (data.v < 5) {
+      // 旧档升级不要求历史补偿：统一给满 3 点，从当前时间开始计时
+      data.work = normalizeWork(data.work);
+      data.v = 5;
+    }
 
     data.room = normalizeRoom(data.room);
     data.expedition = normalizeExpedition(data.expedition);
     data.photos = normalizePhotos(data.photos);
     data.progress = normalizeProgress(data.progress);
+    data.work = normalizeWork(data.work);
     return data;
   }
 
@@ -327,9 +357,11 @@ HZ.Save = (function () {
     VERSION: VERSION,
     emptyRoom: emptyRoom,
     emptyProgress: emptyProgress,
+    emptyWork: emptyWork,
     normalizeRoom: normalizeRoom,
     normalizeExpedition: normalizeExpedition,
     normalizePhotos: normalizePhotos,
-    normalizeProgress: normalizeProgress
+    normalizeProgress: normalizeProgress,
+    normalizeWork: normalizeWork
   };
 })();

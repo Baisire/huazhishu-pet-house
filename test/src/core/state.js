@@ -38,7 +38,8 @@ HZ.State = (function () {
       lastResult: null,
       ad: { key: dayKey(now), count: 0 },
       room: HZ.Save.emptyRoom(),
-      progress: progress
+      progress: progress,
+      work: HZ.Save.emptyWork(now)
     };
   }
 
@@ -315,6 +316,8 @@ HZ.State = (function () {
   function tick(state, now, offline) {
     // 跨自然日自动日切：动作次数 / 广告次数 / 日常任务一起重置
     rollDay(state, now);
+    // 玩家工时按真实时间恢复，不套用鼠鼠数值的离线系数
+    workRegen(state, now);
     const elapsed = Math.max(0, now - (state.lastTickAt || now));
     let hours = elapsed / 3600000;
     if (offline) {
@@ -602,7 +605,238 @@ HZ.State = (function () {
     bumpTask(state, 'ad', 1);
   }
 
+  // ---------------- 玩家打工（v006）：工时恢复 + 单轮装袋 ----------------
+  // 工时是玩家自己的资源，存在 state.work；一轮小玩法只活在内存里（workRound），
+  // 关面板/刷新即丢弃，不扣工时也不发奖。
+
+  const WORK_GRADE_LABEL = { perfect: '完美', good: '合格', miss: '差一点' };
+  const WORK_START_GRACE_MS = 200; // 开工后的判定保护窗口，防双击
+
+  // 当前这一轮（模块级，不落盘）：null 表示没有进行中的轮次
+  let workRound = null;
+
+  function workCfg() {
+    // config 缺失兜底，保证测试/旧页也能跑
+    return C.work || {
+      maxShifts: 3, regenMinutes: 60, bagsPerRound: 3, roundTimeLimitSec: 20,
+      basePay: 8, perfectBonus: 4, goodBonus: 2,
+      perfectHalf: 0.12, goodHalf: 0.26, pointerPeriodSec: 2.4, feedbackSec: 0.7
+    };
+  }
+
+  // 轻量兜底：每帧绘制都会读，不整对象重建
+  function ensureWork(state) {
+    const cfg = workCfg();
+    let w = state.work;
+    if (!w || typeof w !== 'object' || Array.isArray(w)) {
+      w = HZ.Save.emptyWork();
+      state.work = w;
+    }
+    const n = Number(w.shifts);
+    w.shifts = isFinite(n) ? Math.max(0, Math.min(cfg.maxShifts, Math.floor(n))) : cfg.maxShifts;
+    const t = Number(w.updatedAt);
+    if (!isFinite(t)) w.updatedAt = Math.floor(Date.now() / 1000);
+    return w;
+  }
+
+  // 恢复算法：按整点累加；满工时 updatedAt 跟随当前时间，不囤恢复余量。
+  // now 用游戏时钟（含 DEV 加速），与 tick 口径一致。
+  function workRegen(state, now) {
+    const cfg = workCfg();
+    const w = ensureWork(state);
+    const nowSec = Math.floor(now / 1000);
+
+    if (w.shifts >= cfg.maxShifts) {
+      w.shifts = cfg.maxShifts;
+      w.updatedAt = nowSec;
+      return w;
+    }
+    if (w.updatedAt > nowSec) w.updatedAt = nowSec; // 时钟回拨防御
+
+    const step = Math.max(1, Math.floor(cfg.regenMinutes * 60));
+    const gained = Math.floor((nowSec - w.updatedAt) / step);
+    if (gained > 0) {
+      w.shifts = Math.min(cfg.maxShifts, w.shifts + gained);
+      w.updatedAt += gained * step;
+    }
+    if (w.shifts >= cfg.maxShifts) {
+      w.shifts = cfg.maxShifts;
+      w.updatedAt = nowSec;
+    }
+    return w;
+  }
+
+  // 面板/按钮用：当前工时与下一点工时的剩余秒数
+  function getWorkState(state, now) {
+    const cfg = workCfg();
+    const w = workRegen(state, now);
+    const nowSec = Math.floor(now / 1000);
+    const nextInSec = w.shifts >= cfg.maxShifts
+      ? 0
+      : Math.max(0, Math.floor(cfg.regenMinutes * 60) - (nowSec - w.updatedAt));
+    return {
+      shifts: w.shifts,
+      max: cfg.maxShifts,
+      nextInSec: nextInSec,
+      canWork: w.shifts > 0
+    };
+  }
+
+  // 指针归一化位置 0..1（三角波）；中心 0.5
+  function workPointerAt(now) {
+    const cfg = workCfg();
+    const period = Math.max(0.2, cfg.pointerPeriodSec || 2.4) * 1000;
+    if (!workRound) return 0.5;
+    const t = ((now - workRound.startAt) % period + period) % period;
+    const phase = t / period;
+    return phase < 0.5 ? phase * 2 : 2 - phase * 2;
+  }
+
+  function workGradeAt(pos) {
+    const cfg = workCfg();
+    const d = Math.abs(pos - 0.5);
+    if (d <= cfg.perfectHalf) return 'perfect';
+    if (d <= cfg.goodHalf) return 'good';
+    return 'miss';
+  }
+
+  function workBonus(grade) {
+    const cfg = workCfg();
+    if (grade === 'perfect') return cfg.perfectBonus;
+    if (grade === 'good') return cfg.goodBonus;
+    return 0;
+  }
+
+  // 开工：只校验工时并初始化内存轮次，不扣工时（扣减在结算时）
+  function startWorkRound(state, now) {
+    if (workRound && workRound.phase === 'playing') return { ok: false, reason: '这一轮还没结束' };
+    const info = getWorkState(state, now);
+    if (!info.canWork) return { ok: false, reason: '工时用完了' };
+
+    const cfg = workCfg();
+    workRound = {
+      startAt: now,
+      deadlineAt: now + cfg.roundTimeLimitSec * 1000,
+      bag: 0,
+      grades: [],
+      phase: 'playing',
+      // 开工 200ms 内不接受判定：同一位置「开工→装袋」双击不会直接判掉第 1 袋
+      feedbackUntil: now + WORK_START_GRACE_MS,
+      last: null,
+      result: null
+    };
+    return { ok: true };
+  }
+
+  // 判定当前袋子；第 3 袋判定完立即结算（返回 result，main 负责落盘）
+  function judgeWorkBag(state, now) {
+    if (!workRound || workRound.phase !== 'playing') return { ok: false, reason: '现在不能装袋' };
+
+    // 点得比超时晚：按超时结算，这一下不再判定
+    if (now >= workRound.deadlineAt) {
+      return { ok: false, reason: '这一轮超时了', result: settleWorkRound(state, now, true) };
+    }
+    if (now < workRound.feedbackUntil) return { ok: false, reason: '等上一袋结算' };
+
+    const cfg = workCfg();
+    const grade = workGradeAt(workPointerAt(now));
+    const bonus = workBonus(grade);
+    workRound.grades.push(grade);
+    workRound.bag += 1;
+    workRound.last = { grade: grade, label: WORK_GRADE_LABEL[grade], bonus: bonus };
+    workRound.feedbackUntil = now + (cfg.feedbackSec || 0.7) * 1000;
+
+    let result = null;
+    if (workRound.grades.length >= cfg.bagsPerRound) {
+      result = settleWorkRound(state, now, false);
+    }
+    return { ok: true, grade: grade, label: WORK_GRADE_LABEL[grade], bonus: bonus, result: result };
+  }
+
+  // 结算：每轮只结算一次。未判定的袋子补「偏出」，底薪照给。
+  function settleWorkRound(state, now, timeout) {
+    if (!workRound || workRound.phase !== 'playing' || workRound.result) return null;
+
+    const cfg = workCfg();
+    const info = getWorkState(state, now);
+    if (!info.canWork) {
+      // 理论不可达（开工前已校验）；异常时结束本轮但不发奖，避免负工时
+      workRound.phase = 'settled';
+      workRound.timeout = !!timeout;
+      return null;
+    }
+
+    while (workRound.grades.length < cfg.bagsPerRound) {
+      workRound.grades.push('miss');
+    }
+
+    let bonus = 0;
+    const rows = workRound.grades.map(function (g) {
+      const b = workBonus(g);
+      bonus += b;
+      return { grade: g, label: WORK_GRADE_LABEL[g], bonus: b };
+    });
+    const total = cfg.basePay + bonus;
+
+    state.seeds += total;
+    const w = ensureWork(state);
+    w.shifts = Math.max(0, w.shifts - 1);
+
+    const result = {
+      base: cfg.basePay,
+      bonus: bonus,
+      total: total,
+      rows: rows,
+      timeout: !!timeout,
+      shiftsLeft: w.shifts
+    };
+    workRound.phase = 'settled';
+    workRound.timeout = !!timeout;
+    workRound.result = result;
+    return result;
+  }
+
+  // 主循环每帧调用：超时未判定完的轮次自动结算（只触发一次）
+  function updateWorkRound(state, now) {
+    if (!workRound || workRound.phase !== 'playing') return null;
+    if (now < workRound.deadlineAt) return null;
+    return settleWorkRound(state, now, true);
+  }
+
+  // 面板渲染快照：轮次状态 + 指针位置 + 剩余时间 + 最近一次判定
+  function workRoundInfo(now) {
+    const cfg = workCfg();
+    if (!workRound) {
+      return {
+        active: false, phase: 'idle', bag: 0, bags: cfg.bagsPerRound,
+        pointer: 0.5, timeLeftSec: 0, feedback: null, result: null, canJudge: false
+      };
+    }
+    const phase = workRound.phase;
+    const timeLeftMs = Math.max(0, workRound.deadlineAt - now);
+    return {
+      active: true,
+      phase: phase,
+      bag: Math.min(workRound.bag, cfg.bagsPerRound),
+      bags: cfg.bagsPerRound,
+      pointer: workPointerAt(now),
+      timeLeftSec: Math.ceil(timeLeftMs / 1000),
+      feedback: (phase === 'playing' && workRound.last && now < workRound.feedbackUntil)
+        ? workRound.last : null,
+      result: workRound.result,
+      canJudge: phase === 'playing' && now >= workRound.feedbackUntil &&
+        now < workRound.deadlineAt && workRound.bag < cfg.bagsPerRound
+    };
+  }
+
+  // 关面板/切后台/读档：丢弃本轮，不扣工时、不发奖
+  function clearWorkRound() {
+    workRound = null;
+  }
+
   function loadOrCreate() {
+    // 读档/坏档早退都不能继承上一局的内存轮次
+    workRound = null;
     const data = HZ.Save.read();
     if (!data || !data.stats) return create();
 
@@ -621,8 +855,11 @@ HZ.State = (function () {
     // v4 结构兜底：progress 缺失/脏字段收窄
     state.progress = HZ.Save.normalizeProgress(data.progress);
     ensureProgress(state);
+    // v5 结构兜底：工时收窄到 0–3，updatedAt 非法补当前时间
+    state.work = HZ.Save.normalizeWork(data.work);
+    workRound = null;
 
-    // 离线结算：0.8 系数、最多 10 小时
+    // 离线结算：0.8 系数、最多 10 小时（工时按真实时间恢复，不受系数影响）
     tick(state, Date.now(), true);
     rollDay(state, Date.now());
     return state;
@@ -677,6 +914,13 @@ HZ.State = (function () {
     claimTaskBonus: claimTaskBonus,
     checkinState: checkinState,
     claimCheckin: claimCheckin,
-    makeupCheckin: makeupCheckin
+    makeupCheckin: makeupCheckin,
+    getWorkState: getWorkState,
+    startWorkRound: startWorkRound,
+    judgeWorkBag: judgeWorkBag,
+    settleWorkRound: settleWorkRound,
+    updateWorkRound: updateWorkRound,
+    workRoundInfo: workRoundInfo,
+    clearWorkRound: clearWorkRound
   };
 })();

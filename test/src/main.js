@@ -513,6 +513,13 @@ window.HZ = window.HZ || {};
         doCare(intent.id);
         break;
       case 'panel':
+        // 防御：结算态的残留轮次不应在重新打开打工面板时复用；
+        // 切去其它面板（如 DEV 重置弹窗）时丢弃未完成的轮次，不扣工时也不发奖
+        if (intent.name === 'work') {
+          if (HZ.State.workRoundInfo(now).phase === 'settled') HZ.State.clearWorkRound();
+        } else {
+          HZ.State.clearWorkRound();
+        }
         if (intent.name === 'expedition') {
           const unlock = (HZ.CONFIG.expeditionSlots[0] || { unlockLevel: 2 }).unlockLevel;
           // 低等级但有在途/待领取订单时仍允许进面板，避免旧档奖励卡死；
@@ -528,6 +535,8 @@ window.HZ = window.HZ || {};
         HZ.HUD.setPanel(intent.name);
         break;
       case 'closePanel':
+        // 中途关面板：本轮作废，不扣工时、不发奖
+        HZ.State.clearWorkRound();
         HZ.HUD.setPanel(null);
         // 引导第 5 步：结算面板收下后继续到第 6 步（商店）
         if (TUT.active && TUT.suspended) setTutorialStep(TUT.step + 1);
@@ -600,6 +609,30 @@ window.HZ = window.HZ || {};
       case 'claim':
         claimExpedition(intent.slot);
         break;
+      case 'workStart': {
+        const r = HZ.State.startWorkRound(state, now);
+        if (!r.ok) {
+          HZ.Effects.toast(r.reason);
+          break;
+        }
+        HZ.Effects.toast('开工 · 指针到亮区时点「装袋」');
+        break;
+      }
+      case 'workBag': {
+        const r = HZ.State.judgeWorkBag(state, now);
+        if (r.result) {
+          // 第 3 袋判定完或超时：立即落盘，面板切到结算态
+          save();
+          HZ.Effects.toast('打工结算 · +' + r.result.total + ' 瓜子');
+        } else if (!r.ok && r.reason) {
+          HZ.Effects.toast(r.reason);
+        }
+        break;
+      }
+      case 'workClose':
+        HZ.State.clearWorkRound();
+        HZ.HUD.setPanel(null);
+        break;
       case 'lockedSlot': {
         const sd = HZ.State.slotDef(intent.slot);
         HZ.Effects.toast(sd ? ('Lv' + sd.unlockLevel + ' 解锁' + sd.name) : '还没解锁');
@@ -643,6 +676,7 @@ window.HZ = window.HZ || {};
         break;
       case 'doReset':
         HZ.Save.clear();
+        HZ.State.clearWorkRound();
         state = HZ.State.create();
         state.lastTickAt = clock();
         mouse = HZ.Mouse.create(HZ.Scene.BANDS.groundLine);
@@ -835,6 +869,13 @@ window.HZ = window.HZ || {};
 
     HZ.State.tick(state, now, offlineTick);
 
+    // 打工超时（20 秒）自动结算：只触发一次，与点「装袋」共用同一结算出口
+    const workDone = HZ.State.updateWorkRound(state, now);
+    if (workDone) {
+      save();
+      HZ.Effects.toast('打工结算 · +' + workDone.total + ' 瓜子');
+    }
+
     HZ.Mouse.update(mouse, dt, now);
     HZ.Effects.update(dt);
 
@@ -896,6 +937,7 @@ window.HZ = window.HZ || {};
       // 记下墙钟时间；主循环在后台冻结，回前台首帧只折算这一段
       hiddenAt = Date.now();
       cancelDrag(); // 切后台收不到 pointerup，清掉拖拽与待重开定时器
+      HZ.State.clearWorkRound(); // 半途切后台不算完成：不扣工时、不发奖
       save();
     });
 

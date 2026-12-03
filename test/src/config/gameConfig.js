@@ -7,7 +7,7 @@ window.HZ = window.HZ || {};
 HZ.DEV = true;
 
 HZ.CONFIG = {
-  version: 'test-v005',
+  version: 'test-v006',
 
   // 虚拟分辨率：高度固定 360，宽度按屏幕比例算，保证铺满不变形
   virtual: { height: 360, minWidth: 460, maxWidth: 900 },
@@ -93,6 +93,23 @@ HZ.CONFIG = {
       { min: 0,  mul: 0.6 }
     ],
     emptyPenaltyClean: 30   // 快照状态分 <20 且时长 >=2h：空手而归，清洁 -30
+  },
+
+  // 玩家打工（test-v006 第一片）：工时 + 一轮 3 袋装袋小玩法
+  // 数值来源：docs/design/01-核心循环/打工工时-测试版细化设计.md 第 2 节
+  // perfectHalf / goodHalf 都是「指针距中心的比例」：完美 ±12%，合格再向外各 14%。
+  work: {
+    maxShifts: 3,             // 工时上限；新档与旧档迁移后都是 3
+    regenMinutes: 60,         // 1 点 / 60 分钟，离线同样恢复，满 3 点不囤余量
+    bagsPerRound: 3,
+    roundTimeLimitSec: 20,
+    basePay: 8,               // 底薪，任何判定都有
+    perfectBonus: 4,
+    goodBonus: 2,             // 偏出 0
+    perfectHalf: 0.12,
+    goodHalf: 0.26,           // 12% 完美 + 两侧各 14% 合格
+    pointerPeriodSec: 2.4,    // 指针左右往复一个来回
+    feedbackSec: 0.7          // 判定结果停留，之后才能装下一袋
   },
 
   // 照片图鉴（v004）：12 张代码绘制的占位卡；重复卡折算瓜子

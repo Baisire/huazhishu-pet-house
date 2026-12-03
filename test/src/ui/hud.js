@@ -6,7 +6,7 @@ HZ.HUD = (function () {
   const C = HZ.CONFIG;
   const P = C.palette;
 
-  let panel = null; // null | 'expedition' | 'result' | 'reset' | 'shop' | 'today'
+  let panel = null; // null | 'expedition' | 'result' | 'reset' | 'shop' | 'today' | 'work'
   let panelAt = 0;  // 面板打开时间，用于商店底部上滑动画
   let expTab = 'dispatch'; // 探险面板页签：'dispatch' | 'photos'
   let todayTab = 'checkin'; // 今日面板页签：'checkin' | 'tasks'
@@ -62,10 +62,12 @@ HZ.HUD = (function () {
   }
 
   function layout(vw, vh) {
-    // 5 个照料 + 商店 + 探险 = 7 个按钮，按钮宽度相应收窄
-    const btnW = 54, btnH = 28, gap = 5;
+    // 5 个照料 + 商店 + 探险 + 上班 = 8 个按钮
+    const btnH = 28, gap = 5;
     const visible = C.actions.filter(function (a) { return !a.hidden; });
-    const count = visible.length + 2;
+    const count = visible.length + 3;
+    // 宽度自适应：默认 54（640 宽下视觉不变），虚拟宽收窄时按可用宽度压缩，整条栏不越界
+    const btnW = Math.max(1, Math.min(54, Math.floor((vw - gap * (count - 1)) / count)));
     const total = btnW * count + gap * (count - 1);
     const startX = Math.round((vw - total) / 2);
     const btnY = vh - btnH - 6;
@@ -75,10 +77,14 @@ HZ.HUD = (function () {
     });
     buttons.push({
       kind: 'panel', id: 'shop', name: 'shop', label: '商店',
-      x: startX + (count - 2) * (btnW + gap), y: btnY, w: btnW, h: btnH
+      x: startX + (count - 3) * (btnW + gap), y: btnY, w: btnW, h: btnH
     });
     buttons.push({
       kind: 'panel', id: 'expedition', name: 'expedition', label: '探险',
+      x: startX + (count - 2) * (btnW + gap), y: btnY, w: btnW, h: btnH
+    });
+    buttons.push({
+      kind: 'panel', id: 'work', name: 'work', label: '上班',
       x: startX + (count - 1) * (btnW + gap), y: btnY, w: btnW, h: btnH
     });
 
@@ -101,8 +107,24 @@ HZ.HUD = (function () {
     };
   }
 
+  // 打工面板：顶部让开瓜子栏（y >= 66），底部让开操作按钮栏；
+  // 宽度覆盖右上角「今日」入口，避免面板边缘漏出一条残影
+  function workModalRect(vw, vh) {
+    const w = Math.min(480, vw - 24);
+    const h = 244;
+    return {
+      x: Math.round((vw - w) / 2),
+      y: Math.max(66, Math.round((vh - h) / 2)),
+      w: w,
+      h: h
+    };
+  }
+
   function modalRect(vw, vh) {
     let w, h;
+    if (panel === 'work') {
+      return workModalRect(vw, vh);
+    }
     if (panel === 'shop') {
       // 商店：贴底横条，从底部上滑
       w = vw - 16;
@@ -256,6 +278,23 @@ HZ.HUD = (function () {
     };
   }
 
+  // 打工面板布局：关闭 / 唯一操作按钮 / 判定轨道。绘制与命中共用。
+  function workLayout(vw, vh) {
+    const m = workModalRect(vw, vh);
+    const bw = 140, bh = 28;
+    return {
+      m: m,
+      close: { x: m.x + m.w - 24, y: m.y + 6, w: 18, h: 18 },
+      action: {
+        kind: 'workAction',
+        x: m.x + Math.round((m.w - bw) / 2),
+        y: m.y + m.h - bh - 14,
+        w: bw, h: bh
+      },
+      track: { x: m.x + 26, y: m.y + 96, w: m.w - 52, h: 24 }
+    };
+  }
+
   function resultButtons(vw, vh) {
     const m = modalRect(vw, vh);
     const w = 104, h = 26, gap = 12;
@@ -355,6 +394,26 @@ HZ.HUD = (function () {
         if (inRect(x, y, T.rows[i].claim)) return { kind: 'claimTask', id: T.rows[i].def.id };
       }
       if (inRect(x, y, T.bonus.claim)) return { kind: 'claimBonus' };
+      return null;
+    }
+
+    if (panel === 'work') {
+      const W = workLayout(vw, vh);
+      if (inRect(x, y, W.close)) return { kind: 'closePanel' };
+
+      const info = HZ.State.workRoundInfo(now);
+      const onAction = inRect(x, y, W.action);
+      if (info.phase === 'settled') {
+        if (onAction) return { kind: 'workClose' };
+      } else if (info.phase === 'playing') {
+        // 判定停留期间与超时后按钮不可用，避免连点重复判定
+        if (onAction) return info.canJudge ? { kind: 'workBag' } : null;
+      } else {
+        const ws = HZ.State.getWorkState(state, now);
+        if (onAction) return ws.canWork ? { kind: 'workStart' } : null;
+      }
+
+      if (!inRect(x, y, W.m)) return { kind: 'closePanel' };
       return null;
     }
 
@@ -502,6 +561,39 @@ HZ.HUD = (function () {
           ctx.fillText('商店', b.x + b.w / 2, b.y + b.h / 2);
           return;
         }
+        if (b.name === 'work') {
+          // 上班入口：有工时可用；工时为 0 时置灰并显示下一点恢复倒计时
+          const ws = HZ.State.getWorkState(state, now);
+          const busy = HZ.State.workRoundInfo(now).active;
+          if (busy) {
+            buttonBase(ctx, b, true, 0.35 + 0.35 * Math.sin(now / 240));
+            font(ctx, 11, true);
+            ctx.fillStyle = P.yellow;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('打工中', b.x + b.w / 2, b.y + b.h / 2);
+            return;
+          }
+          buttonBase(ctx, b, ws.canWork, 0);
+          font(ctx, 11, true);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          if (ws.canWork) {
+            ctx.fillStyle = P.text;
+            ctx.fillText('上班', b.x + b.w / 2, b.y + b.h / 2 - 4);
+            font(ctx, 8, false);
+            ctx.fillStyle = P.textDim;
+            ctx.fillText(ws.shifts + '/' + ws.max, b.x + b.w / 2, b.y + b.h / 2 + 8);
+          } else {
+            ctx.fillStyle = 'rgba(247,233,207,0.40)';
+            ctx.fillText('上班', b.x + b.w / 2, b.y + b.h / 2 - 4);
+            font(ctx, 8, false);
+            ctx.fillStyle = 'rgba(247,233,207,0.45)';
+            ctx.fillText(fmtClock(ws.nextInSec * 1000), b.x + b.w / 2, b.y + b.h / 2 + 8);
+          }
+          return;
+        }
+
         // 探险入口：Lv1 置灰；有已完成槽位显示「领取」；倒计时显示最早结束的那槽
         const slots = slotsOf(state);
         const shortUnlock = (C.expeditionSlots[0] || { unlockLevel: 2 }).unlockLevel;
@@ -660,6 +752,7 @@ HZ.HUD = (function () {
     if (panel === 'expedition') drawExpeditionPanel(ctx, state, L, m, now);
     else if (panel === 'result') drawResultPanel(ctx, state, L, m, now);
     else if (panel === 'today') drawTodayPanel(ctx, state, L, m, now);
+    else if (panel === 'work') drawWorkPanel(ctx, state, L, m, now);
     else if (panel === 'reset') drawResetPanel(ctx, L, m);
   }
 
@@ -1335,6 +1428,206 @@ HZ.HUD = (function () {
       bb.x - 8, bonus.y + bonus.h / 2);
   }
 
+  // ---- 打工面板：可开工 / 进行中 / 结算 三态 ----
+  function drawWorkAction(ctx, b, label, enabled) {
+    pixelBox(ctx, b.x, b.y, b.w, b.h, {
+      fill: enabled ? 'rgba(242,193,78,0.92)' : 'rgba(0,0,0,0.30)',
+      border: enabled ? 'rgba(255,236,200,0.80)' : 'rgba(255,236,200,0.14)'
+    });
+    font(ctx, 12, true);
+    ctx.fillStyle = enabled ? '#3b2416' : 'rgba(247,233,207,0.38)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2);
+  }
+
+  function drawWorkPanel(ctx, state, L, m, now) {
+    const W = workLayout(L.vw, L.vh);
+    const cfg = C.work;
+    const ws = HZ.State.getWorkState(state, now);
+    const info = HZ.State.workRoundInfo(now);
+
+    font(ctx, 13, true);
+    ctx.fillStyle = P.text;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('打工', m.x + 14, m.y + 18);
+
+    font(ctx, 9, false);
+    ctx.fillStyle = P.textDim;
+    ctx.textAlign = 'right';
+    ctx.fillText('工时 ' + ws.shifts + '/' + ws.max, m.x + m.w - 32, m.y + 18);
+
+    const c = W.close;
+    pixelBox(ctx, c.x, c.y, c.w, c.h, {
+      fill: 'rgba(255,236,200,0.10)',
+      border: 'rgba(255,236,200,0.30)'
+    });
+    font(ctx, 11, true);
+    ctx.fillStyle = P.text;
+    ctx.textAlign = 'center';
+    ctx.fillText('×', c.x + c.w / 2, c.y + c.h / 2 + 1);
+
+    if (info.phase === 'playing') drawWorkPlaying(ctx, W, info, cfg);
+    else if (info.phase === 'settled') drawWorkSettled(ctx, W, info.result, cfg);
+    else drawWorkReady(ctx, W, ws, cfg);
+  }
+
+  function drawWorkReady(ctx, W, ws, cfg) {
+    const cx = W.m.x + W.m.w / 2;
+
+    font(ctx, 14, true);
+    ctx.fillStyle = ws.canWork ? P.yellow : 'rgba(247,233,207,0.55)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('工时 ' + ws.shifts + ' / ' + ws.max, cx, W.m.y + 56);
+
+    font(ctx, 9, false);
+    ctx.fillStyle = P.textDim;
+    if (ws.shifts >= ws.max) {
+      ctx.fillText('工时已满 · 随时可以开工', cx, W.m.y + 78);
+    } else {
+      ctx.fillText('下一点工时 ' + fmtClock(ws.nextInSec * 1000), cx, W.m.y + 78);
+    }
+
+    font(ctx, 9, false);
+    ctx.fillStyle = P.text;
+    ctx.fillText('每轮 ' + cfg.bagsPerRound + ' 个袋子 · 底薪 ' + cfg.basePay +
+      ' · 完美 +' + cfg.perfectBonus + ' / 合格 +' + cfg.goodBonus, cx, W.m.y + 120);
+
+    font(ctx, 8, false);
+    ctx.fillStyle = P.textDim;
+    ctx.fillText('指针到亮区时点「装袋」· 超时按偏出，底薪照给', cx, W.m.y + 140);
+
+    drawWorkAction(ctx, W.action, ws.canWork ? '开工' : '暂无工时', ws.canWork);
+  }
+
+  function drawWorkPlaying(ctx, W, info, cfg) {
+    const m = W.m;
+    const fb = info.feedback;
+    // 判定停留期间仍显示刚判的那一袋，停留结束再跳到下一袋
+    const currentBag = fb ? Math.max(1, info.bag) : Math.min(info.bag + 1, info.bags);
+
+    font(ctx, 10, true);
+    ctx.fillStyle = P.text;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('第 ' + currentBag + '/' + info.bags + ' 个袋子', m.x + 26, m.y + 50);
+
+    font(ctx, 10, true);
+    ctx.fillStyle = info.timeLeftSec <= 5 ? '#ffb3a7' : P.yellow;
+    ctx.textAlign = 'right';
+    ctx.fillText('剩余 ' + info.timeLeftSec + ' 秒', m.x + m.w - 26, m.y + 50);
+
+    // 三袋进度点
+    for (let i = 0; i < info.bags; i++) {
+      ctx.beginPath();
+      ctx.arc(m.x + m.w / 2 - (info.bags - 1) * 12 + i * 24, m.y + 70, 4, 0, Math.PI * 2);
+      ctx.fillStyle = i < info.bag ? P.yellow : 'rgba(255,236,200,0.22)';
+      ctx.fill();
+    }
+
+    drawWorkTrack(ctx, W.track, info, cfg);
+
+    font(ctx, fb ? 13 : 8, !!fb);
+    if (fb) {
+      ctx.fillStyle = fb.grade === 'perfect' ? '#9ad6a0'
+        : (fb.grade === 'good' ? P.yellow : '#ffb3a7');
+    } else {
+      ctx.fillStyle = P.textDim;
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fb ? (fb.label + (fb.bonus > 0 ? ' +' + fb.bonus : '')) : '指针到亮区时点「装袋」',
+      m.x + m.w / 2, m.y + 140);
+
+    drawWorkAction(ctx, W.action, info.canJudge ? '装袋' : '稍等…', info.canJudge);
+  }
+
+  // 判定轨道：黄色为合格区，绿色为完美区，竖线为指针
+  function drawWorkTrack(ctx, t, info, cfg) {
+    pixelBox(ctx, t.x, t.y, t.w, t.h, {
+      fill: 'rgba(0,0,0,0.46)',
+      border: 'rgba(255,236,200,0.18)'
+    });
+
+    ctx.fillStyle = 'rgba(242,193,78,0.26)';
+    ctx.fillRect(t.x + t.w * (0.5 - cfg.goodHalf), t.y + 2, t.w * cfg.goodHalf * 2, t.h - 4);
+    ctx.fillStyle = 'rgba(154,214,160,0.52)';
+    ctx.fillRect(t.x + t.w * (0.5 - cfg.perfectHalf), t.y + 2, t.w * cfg.perfectHalf * 2, t.h - 4);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.30)';
+    ctx.fillRect(t.x + t.w / 2 - 1, t.y + 2, 2, t.h - 4);
+
+    const px = t.x + t.w * info.pointer;
+    ctx.fillStyle = P.yellow;
+    ctx.fillRect(px - 2, t.y - 3, 4, t.h + 6);
+    ctx.fillStyle = 'rgba(255,236,200,0.90)';
+    ctx.fillRect(px - 1, t.y - 3, 1, t.h + 6);
+  }
+
+  function drawWorkSettled(ctx, W, result, cfg) {
+    const m = W.m;
+
+    if (!result) {
+      font(ctx, 10, false);
+      ctx.fillStyle = P.textDim;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('这一轮没有完成，工时未消耗', m.x + m.w / 2, m.y + 90);
+      drawWorkAction(ctx, W.action, '收工', true);
+      return;
+    }
+
+    font(ctx, 11, true);
+    ctx.fillStyle = P.text;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('本轮结算', m.x + 26, m.y + 46);
+
+    if (result.timeout) {
+      font(ctx, 8, false);
+      ctx.fillStyle = '#ffb3a7';
+      ctx.textAlign = 'right';
+      ctx.fillText('超时收工 · 未装的袋子按偏出', m.x + m.w - 26, m.y + 46);
+    }
+
+    const counts = { perfect: 0, good: 0, miss: 0 };
+    result.rows.forEach(function (row) { counts[row.grade] += 1; });
+
+    const rows = [
+      { label: '底薪', value: result.base },
+      { label: '完美 ×' + counts.perfect, value: counts.perfect * cfg.perfectBonus },
+      { label: '合格 ×' + counts.good, value: counts.good * cfg.goodBonus },
+      { label: '差一点 ×' + counts.miss, value: 0 }
+    ];
+    rows.forEach(function (row, i) {
+      const y = m.y + 68 + i * 20;
+      font(ctx, 10, false);
+      ctx.fillStyle = P.textDim;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(row.label, m.x + 40, y);
+      font(ctx, 10, true);
+      ctx.fillStyle = row.value > 0 ? P.yellow : P.textDim;
+      ctx.textAlign = 'right';
+      ctx.fillText('+' + row.value, m.x + m.w - 40, y);
+    });
+
+    font(ctx, 16, true);
+    ctx.fillStyle = P.yellow;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('合计 +' + result.total + ' 瓜子', m.x + m.w / 2, m.y + 168);
+
+    font(ctx, 9, false);
+    ctx.fillStyle = P.textDim;
+    ctx.fillText('消耗 1 点工时 · 剩余 ' + result.shiftsLeft + ' / ' + cfg.maxShifts,
+      m.x + m.w / 2, m.y + 188);
+
+    drawWorkAction(ctx, W.action, '收工', true);
+  }
+
   // ---- 新手引导：遮罩 + 挖空高亮 + 气泡 ----
   const TUTORIAL_STEPS = [
     { title: '欢迎来到小屋', text: '先摸摸鼠鼠，和它打个招呼', target: 'mouse' },
@@ -1644,6 +1937,7 @@ HZ.HUD = (function () {
     tutorialHit: tutorialHit,
     tutorialSteps: TUTORIAL_STEPS,
     tutorialStepCount: TUTORIAL_STEPS.length,
-    shopItems: shopItems
+    shopItems: shopItems,
+    workLayout: workLayout
   };
 })();
