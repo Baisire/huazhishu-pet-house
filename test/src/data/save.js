@@ -1,15 +1,133 @@
 // 存档：版本号 + 主槽 + 备份槽
 // v2 新增 room（家具摆放/库存）；v3 把探险单槽升级为双槽并新增照片图鉴；
-// v4 新增 progress（引导/签到/日常任务）；v5 新增 work（玩家打工工时）。
+// v4 新增 progress（引导/签到/日常任务）；v5 新增 work（玩家打工工时）；
+// v6 把单鼠数值升级为 mice[]，顶层 stats/level/exp/cooldowns 仅作运行时别名。
 // 迁移链保持幂等：任何一版脏档经过 migrate 都能得到合法结构。
 window.HZ = window.HZ || {};
 
 HZ.Save = (function () {
   const KEY = 'huazhishu.save';
   const BAK = 'huazhishu.save.bak';
-  const VERSION = 5;
+  const VERSION = 6;
   const DATE_RE = /^\d{4}-\d{1,2}-\d{1,2}$/;
   const TASK_METRICS = ['feed', 'bath', 'exp', 'place', 'ad'];
+
+  // ---------------- 多鼠（v6） ----------------
+
+  function miceCfg() {
+    return (HZ.CONFIG && HZ.CONFIG.mice) || {};
+  }
+
+  function mouseNameAt(i) {
+    const names = miceCfg().names || [];
+    return names[i] || ('鼠鼠' + (i + 1));
+  }
+
+  function mouseFurAt(i) {
+    const furs = miceCfg().furs || [];
+    return furs[i] || 'default';
+  }
+
+  function levelCap() {
+    return (HZ.CONFIG && HZ.CONFIG.level && HZ.CONFIG.level.maxLevel) || 30;
+  }
+
+  // 一只干净鼠：四项取 config.initial，冷却全 0，等级 1
+  function emptyMouse(id, name, fur) {
+    const stats = {};
+    ((HZ.CONFIG && HZ.CONFIG.stats) || []).forEach(function (s) {
+      stats[s.id] = s.initial;
+    });
+    const cooldowns = {};
+    ((HZ.CONFIG && HZ.CONFIG.actions) || []).forEach(function (a) {
+      cooldowns[a.id] = 0;
+    });
+    return {
+      id: id || 'm_1',
+      name: name || mouseNameAt(0),
+      fur: fur || mouseFurAt(0),
+      stats: stats,
+      level: 1,
+      exp: 0,
+      cooldowns: cooldowns
+    };
+  }
+
+  function normalizeMouse(raw, index) {
+    const fallback = emptyMouse('m_' + (index + 1), mouseNameAt(index), mouseFurAt(index));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback;
+
+    const m = emptyMouse(
+      typeof raw.id === 'string' && raw.id ? raw.id : fallback.id,
+      typeof raw.name === 'string' && raw.name ? raw.name : fallback.name,
+      typeof raw.fur === 'string' && raw.fur ? raw.fur : fallback.fur
+    );
+
+    const srcStats = (raw.stats && typeof raw.stats === 'object' && !Array.isArray(raw.stats))
+      ? raw.stats : {};
+    ((HZ.CONFIG && HZ.CONFIG.stats) || []).forEach(function (def) {
+      const raw = srcStats[def.id];
+      // null / 空串 / 非法值都不能被 Number() 转成 0，统一回落 initial
+      const blank = raw === null || raw === undefined ||
+        (typeof raw === 'string' && raw.trim() === '');
+      const v = blank ? NaN : Number(raw);
+      m.stats[def.id] = isFinite(v) ? Math.max(0, Math.min(def.max, v)) : def.initial;
+    });
+
+    const level = Number(raw.level);
+    m.level = isFinite(level)
+      ? Math.max(1, Math.min(levelCap(), Math.floor(level)))
+      : 1;
+    const exp = Number(raw.exp);
+    m.exp = (isFinite(exp) && exp > 0) ? Math.floor(exp) : 0;
+
+    const srcCd = (raw.cooldowns && typeof raw.cooldowns === 'object' && !Array.isArray(raw.cooldowns))
+      ? raw.cooldowns : {};
+    ((HZ.CONFIG && HZ.CONFIG.actions) || []).forEach(function (a) {
+      const v = Number(srcCd[a.id]);
+      m.cooldowns[a.id] = (isFinite(v) && v > 0) ? Math.floor(v) : 0;
+    });
+    return m;
+  }
+
+  // 脏档兜底：至少一只；id/name 去重（id 是视图映射的 key，必须唯一）
+  function normalizeMice(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    if (!list.length) return [emptyMouse()];
+
+    const out = [];
+    const usedId = {};
+    const usedName = {};
+    list.forEach(function (item, i) {
+      const m = normalizeMouse(item, i);
+      let id = m.id;
+      if (usedId[id]) {
+        let n = i + 1;
+        do { id = 'm_' + n; n += 1; } while (usedId[id]);
+        m.id = id;
+      }
+      usedId[m.id] = true;
+
+      let name = m.name;
+      if (usedName[name]) {
+        let n = i + 1;
+        do { name = m.name + '·' + n; n += 1; } while (usedName[name]);
+        m.name = name;
+      }
+      usedName[m.name] = true;
+      out.push(m);
+    });
+    // 配置上限（默认 2）：脏档多出来的鼠直接裁掉，再由 normalizeActive/expedition 回落
+    const max = Number(miceCfg().max);
+    const cap = (isFinite(max) && max > 0) ? Math.floor(max) : 2;
+    return out.length > cap ? out.slice(0, cap) : out;
+  }
+
+  function normalizeActiveMouseId(id, mice) {
+    const list = Array.isArray(mice) ? mice : [];
+    if (typeof id === 'string' && list.some(function (m) { return m.id === id; })) return id;
+    return list.length ? list[0].id : '';
+  }
 
   function emptyRoom() {
     return { placed: [], inventory: [], placedEver: [] };
@@ -157,13 +275,16 @@ HZ.Save = (function () {
       startAt: startAt,
       endsAt: endsAt,
       score: isFinite(score) ? Math.max(0, Math.min(100, score)) : 0,
+      mouseId: typeof raw.mouseId === 'string' ? raw.mouseId : '',
+      mouseName: typeof raw.mouseName === 'string' ? raw.mouseName : '',
       claimed: false
     };
   }
 
   // 接受 v3 { slots:[a,b] }、v2 单槽对象、v2 null、脏数组，统一返回 { slots:[a,b] }
   // 位置按槽位种类归位（short→0 / long→1），冲突时保留先到的那条
-  function normalizeExpedition(exp) {
+  // 传入 mice 时把无效/缺失的 mouseId 回落到第一只鼠（v5 旧档在途槽归 m_1）
+  function normalizeExpedition(exp, mice) {
     let raw = null;
     if (Array.isArray(exp)) {
       raw = exp;
@@ -182,6 +303,17 @@ HZ.Save = (function () {
       if (idx >= slots.length) idx = slots.length - 1;
       if (!slots[idx]) slots[idx] = s;
     });
+
+    const list = Array.isArray(mice) ? mice : [];
+    if (list.length) {
+      const byId = {};
+      list.forEach(function (m) { byId[m.id] = m; });
+      slots.forEach(function (s) {
+        if (!s) return;
+        if (!byId[s.mouseId]) s.mouseId = list[0].id;
+        s.mouseName = (byId[s.mouseId] || list[0]).name;
+      });
+    }
     return { slots: slots };
   }
 
@@ -308,7 +440,8 @@ HZ.Save = (function () {
   }
 
   // 迁移链：v0/v1 → v2 补空 room；v2 → v3 旧单槽按种类归入短/长槽、补 photos；
-  // v3 → v4 补空 progress（引导/签到/任务）；v4 → v5 补满 3 点工时的 work。
+  // v3 → v4 补空 progress（引导/签到/任务）；v4 → v5 补满 3 点工时的 work；
+  // v5 → v6 顶层单鼠数值搬进 mice[0]（id m_1），在途槽/结算补 mouseId。
   // 旧数值全部保留。末尾统一做幂等归一，即使版本号已经是最新也保证结构合法。
   function migrate(data) {
     if (!data || typeof data !== 'object') return null;
@@ -336,12 +469,60 @@ HZ.Save = (function () {
       data.work = normalizeWork(data.work);
       data.v = 5;
     }
+    if (data.v < 6) {
+      // 顶层单鼠数值搬入 mice[0]；已有 mice（手改档）时保留，不覆盖
+      if (!Array.isArray(data.mice) || !data.mice.length) {
+        const m = emptyMouse('m_1', mouseNameAt(0), mouseFurAt(0));
 
+        if (data.stats && typeof data.stats === 'object' && !Array.isArray(data.stats)) {
+          ((HZ.CONFIG && HZ.CONFIG.stats) || []).forEach(function (def) {
+            const v = Number(data.stats[def.id]);
+            if (isFinite(v)) m.stats[def.id] = Math.max(0, Math.min(def.max, v));
+          });
+        }
+        const level = Number(data.level);
+        if (isFinite(level)) m.level = Math.max(1, Math.min(levelCap(), Math.floor(level)));
+        const exp = Number(data.exp);
+        if (isFinite(exp) && exp >= 0) m.exp = Math.floor(exp);
+        if (data.cooldowns && typeof data.cooldowns === 'object' && !Array.isArray(data.cooldowns)) {
+          ((HZ.CONFIG && HZ.CONFIG.actions) || []).forEach(function (a) {
+            const v = Number(data.cooldowns[a.id]);
+            if (isFinite(v) && v >= 0) m.cooldowns[a.id] = Math.floor(v);
+          });
+        }
+        data.mice = [m];
+      }
+      data.activeMouseId = normalizeActiveMouseId(data.activeMouseId, normalizeMice(data.mice));
+      delete data.stats;
+      delete data.level;
+      delete data.exp;
+      delete data.cooldowns;
+      data.v = 6;
+    }
+
+    // 先归一 mice / active，再归一 expedition，槽位 mouseId 才能回落到真实存在的鼠
+    data.mice = normalizeMice(data.mice);
+    data.activeMouseId = normalizeActiveMouseId(data.activeMouseId, data.mice);
     data.room = normalizeRoom(data.room);
-    data.expedition = normalizeExpedition(data.expedition);
+    data.expedition = normalizeExpedition(data.expedition, data.mice);
     data.photos = normalizePhotos(data.photos);
     data.progress = normalizeProgress(data.progress);
     data.work = normalizeWork(data.work);
+
+    // v6 真源是 mice：脏档若同时残留顶层旧字段，一律丢弃。
+    // 否则 loadOrCreate 的 Object.assign 会触发 active 别名 setter，把旧值写进 mice。
+    delete data.stats;
+    delete data.level;
+    delete data.exp;
+    delete data.cooldowns;
+
+    // 旧 v5 的结算结果没有鼠名：补到第一只/槽位对应鼠，归宅动画不发散
+    if (data.lastResult && typeof data.lastResult === 'object' && !Array.isArray(data.lastResult)) {
+      const mid = typeof data.lastResult.mouseId === 'string' ? data.lastResult.mouseId : '';
+      const owner = data.mice.find(function (m) { return m.id === mid; }) || data.mice[0];
+      data.lastResult.mouseId = owner.id;
+      data.lastResult.mouseName = owner.name;
+    }
     return data;
   }
 
@@ -355,9 +536,12 @@ HZ.Save = (function () {
     read: read,
     clear: clear,
     VERSION: VERSION,
+    emptyMouse: emptyMouse,
     emptyRoom: emptyRoom,
     emptyProgress: emptyProgress,
     emptyWork: emptyWork,
+    normalizeMice: normalizeMice,
+    normalizeActiveMouseId: normalizeActiveMouseId,
     normalizeRoom: normalizeRoom,
     normalizeExpedition: normalizeExpedition,
     normalizePhotos: normalizePhotos,

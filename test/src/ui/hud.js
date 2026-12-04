@@ -164,6 +164,34 @@ HZ.HUD = (function () {
     });
   }
 
+  // 领养第二只（test-v007）：商店标题栏的小按钮。教程期间不显示，条件不足置灰。
+  function adoptCfg() {
+    return (C.economy && C.economy.adoptMouse) ||
+      { price: 300, unlockLevel: 3, startLevel: 2, maxMice: 2 };
+  }
+
+  function adoptInfo(state) {
+    const cfg = adoptCfg();
+    const mice = (state && Array.isArray(state.mice)) ? state.mice : [];
+    const topLevel = HZ.State.maxLevel(state);
+    const full = mice.length >= (cfg.maxMice || 2);
+    const levelOk = topLevel >= cfg.unlockLevel;
+    const seedOk = state.seeds >= cfg.price;
+    let reason = '';
+    if (full) reason = '已有 ' + mice.length + ' 只';
+    else if (!levelOk) reason = 'Lv' + cfg.unlockLevel + ' 解锁';
+    else if (!seedOk) reason = '瓜子差 ' + Math.ceil(cfg.price - state.seeds);
+    return { cfg: cfg, ok: !full && levelOk && seedOk, reason: reason, full: full };
+  }
+
+  // 教程（progress.tutorialDone=false）期间整颗按钮不存在
+  function shopAdoptRect(state, vw, vh, yOff) {
+    if (!state || !HZ.State.tutorialDone(state)) return null;
+    const m = modalRect(vw, vh);
+    const off = yOff || 0;
+    return { kind: 'adopt', x: m.x + 64, y: m.y + off + 6, w: 150, h: 18 };
+  }
+
   // 探险面板布局：两槽卡片 + 派遣/图鉴页签。绘制与命中共用，避免错位。
   function expeditionLayout(vw, vh) {
     const m = modalRect(vw, vh);
@@ -330,6 +358,11 @@ HZ.HUD = (function () {
       const yOff = shopSlideOffset(m);
       const close = { x: m.x + m.w - 24, y: m.y + yOff + 6, w: 18, h: 18 };
       if (inRect(x, y, close)) return { kind: 'closePanel' };
+      // 领养按钮：只返回可用态意图；置灰时点击无效（原因已画在按钮上）
+      const adopt = shopAdoptRect(state, vw, vh, yOff);
+      if (adopt && inRect(x, y, adopt)) {
+        return adoptInfo(state).ok ? { kind: 'adopt' } : null;
+      }
       const items = shopItems(vw, vh, yOff);
       for (let i = 0; i < items.length; i++) {
         if (inRect(x, y, items[i])) return { kind: 'shopItem', id: items[i].id };
@@ -352,17 +385,20 @@ HZ.HUD = (function () {
       }
 
       const slots = slotsOf(state);
+      // 与绘制同源：槽位锁定看实际会被派遣的那只鼠；已占用槽先走领取逻辑
+      const owner = HZ.State.dispatchMouse(state);
+      const ownerLevel = owner ? owner.level : 0;
       for (let i = 0; i < L2.cards.length; i++) {
         const card = L2.cards[i];
         if (!inRect(x, y, card)) continue;
         const st = slots[card.index];
-        // 新手引导期间短途槽位临时开放（新档 Lv1 也要能派 10 分钟档）
-        const unlocked = state.level >= card.slot.unlockLevel || guideSlot === card.slot.id;
         if (st) {
           // 已完成显示领取；倒计时中点击无效
           if (now >= st.endsAt && inRect(x, y, card.claim)) return { kind: 'claim', slot: card.slot.id };
           return null;
         }
+        // 没有在家的鼠（或等级不够）都按锁定处理，避免点出无法出发的卡片
+        const unlocked = ownerLevel >= card.slot.unlockLevel || guideSlot === card.slot.id;
         if (!unlocked) return { kind: 'lockedSlot', slot: card.slot.id };
         for (let j = 0; j < card.tiers.length; j++) {
           if (inRect(x, y, card.tiers[j])) {
@@ -514,11 +550,14 @@ HZ.HUD = (function () {
     ctx.textAlign = 'right';
     ctx.fillText('瓜子', r.x + r.w - 8, r.y + 15);
 
-    // 等级 + 称号
+    // 等级 + 称号 + 当前鼠名字（多鼠后要能一眼看出 HUD 跟着谁）
+    const active = HZ.State.activeMouse(state);
+    let titleLine = 'Lv.' + state.level + ' ' + HZ.State.title(state);
+    if (active && active.name) titleLine += ' · ' + active.name;
     font(ctx, 9, true);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'left';
-    ctx.fillText('Lv.' + state.level + ' ' + HZ.State.title(state), r.x + 8, r.y + 32);
+    ctx.fillText(titleLine, r.x + 8, r.y + 32);
 
     // 经验条
     const need = HZ.State.expNeeded(state.level);
@@ -594,10 +633,10 @@ HZ.HUD = (function () {
           return;
         }
 
-        // 探险入口：Lv1 置灰；有已完成槽位显示「领取」；倒计时显示最早结束的那槽
+        // 探险入口：按任意鼠最高等级判断，切到低等级新鼠也不会把入口锁死
         const slots = slotsOf(state);
         const shortUnlock = (C.expeditionSlots[0] || { unlockLevel: 2 }).unlockLevel;
-        const unlocked = state.level >= shortUnlock;
+        const unlocked = HZ.State.maxLevel(state) >= shortUnlock;
         let running = 0;
         let soonest = Infinity;
         let done = false;
@@ -791,6 +830,10 @@ HZ.HUD = (function () {
     ctx.textAlign = 'right';
     ctx.fillText(String(Math.round(state.seeds)), m.x + m.w - 34, m.y + yOff + 16);
 
+    // 领养第二只：标题栏小按钮（教程期间不出现）
+    const adopt = shopAdoptRect(state, L.vw, L.vh, yOff);
+    if (adopt) drawAdoptButton(ctx, state, adopt);
+
     // 关闭
     const c = { x: m.x + m.w - 24, y: m.y + yOff + 6, w: 18, h: 18 };
     pixelBox(ctx, c.x, c.y, c.w, c.h, {
@@ -815,6 +858,23 @@ HZ.HUD = (function () {
     ctx.textAlign = 'center';
     ctx.fillText('轻点购买 · 按住拖到房间摆放 · 拖到「收回」区可放回库存',
       m.x + m.w / 2, m.y + yOff + m.h - 11);
+  }
+
+  function drawAdoptButton(ctx, state, b) {
+    const info = adoptInfo(state);
+    const enabled = info.ok;
+    pixelBox(ctx, b.x, b.y, b.w, b.h, {
+      fill: enabled ? 'rgba(242,193,78,0.92)' : 'rgba(0,0,0,0.30)',
+      border: enabled ? 'rgba(255,236,200,0.80)' : 'rgba(255,236,200,0.12)'
+    });
+    font(ctx, 8, true);
+    ctx.fillStyle = enabled ? '#3b2416' : 'rgba(247,233,207,0.42)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label = enabled
+      ? ('领养第二只 · ' + info.cfg.price + ' 瓜子')
+      : ('领养第二只 · ' + info.reason);
+    ctx.fillText(label, b.x + b.w / 2, b.y + b.h / 2);
   }
 
   function drawShopCard(ctx, state, room, def, cell) {
@@ -881,7 +941,9 @@ HZ.HUD = (function () {
 
   function drawExpeditionPanel(ctx, state, L, m, now) {
     const L2 = expeditionLayout(L.vw, L.vh);
-    const score = HZ.State.statusScore(state);
+    // 派遣对象：active 在家则 active，否则第一只在家的鼠；等级/状态分都用它
+    const owner = HZ.State.dispatchMouse(state);
+    const score = HZ.State.statusScore(state, owner || undefined);
     const pool = (C.photos && C.photos.pool) || [];
 
     font(ctx, 13, true);
@@ -913,22 +975,23 @@ HZ.HUD = (function () {
     drawExpTabs(ctx, L2);
 
     if (expTab === 'photos') drawPhotoGrid(ctx, state, L2);
-    else drawDispatchCards(ctx, state, L2, now, score);
+    else drawDispatchCards(ctx, state, L2, now, score, owner);
   }
 
-  function drawDispatchCards(ctx, state, L2, now, score) {
+  function drawDispatchCards(ctx, state, L2, now, score, owner) {
     const slots = slotsOf(state);
     L2.cards.forEach(function (card) {
-      drawDispatchCard(ctx, state, slots[card.index], card, now, score);
+      drawDispatchCard(ctx, state, slots[card.index], card, now, score, owner);
     });
   }
 
-  function drawDispatchCard(ctx, state, st, card, now, score) {
+  function drawDispatchCard(ctx, state, st, card, now, score, owner) {
     const sd = card.slot;
+    const ownerLevel = owner ? owner.level : 0;
     // 在途/待领取优先于等级锁定：v2 迁移来的 Lv1 订单也要能看到倒计时和领取按钮
     // 新手引导期间临时开放短途槽位，让新档 Lv1 能完成「派遣 10 分钟」这一步
     const guideOpen = guideSlot === sd.id;
-    const locked = !st && state.level < sd.unlockLevel && !guideOpen;
+    const locked = !st && ownerLevel < sd.unlockLevel && !guideOpen;
 
     pixelBox(ctx, card.x, card.y, card.w, card.h, {
       fill: locked ? 'rgba(0,0,0,0.26)' : 'rgba(255,236,200,0.06)',
@@ -940,6 +1003,18 @@ HZ.HUD = (function () {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(sd.name, card.x + 10, card.y + 16);
+
+    // 这一槽是谁：已占用显示实际 owner（外出中/已归来），空槽才显示下一只派遣对象
+    const tagPrefix = st ? '外出：' : '派出：';
+    const tagName = st
+      ? (st.mouseName || (HZ.State.mouseById(state, st.mouseId) || {}).name || '鼠鼠')
+      : (owner ? owner.name : '');
+    if (tagName) {
+      font(ctx, 8, false);
+      ctx.fillStyle = P.textDim;
+      ctx.textAlign = 'right';
+      ctx.fillText(tagPrefix + tagName, card.x + card.w - 8, card.y + 16);
+    }
 
     if (locked) {
       font(ctx, 9, false);
@@ -955,7 +1030,7 @@ HZ.HUD = (function () {
       card.tiers.forEach(function (row) {
         const def = HZ.State.tierDef(row.id);
         if (!def) return;
-        const tierLocked = state.level < def.unlockLevel && !guideOpen;
+        const tierLocked = ownerLevel < def.unlockLevel && !guideOpen;
         const risky = def.durationSec >= C.expeditionRules.longDurationSec &&
           score < C.expeditionRules.minScoreForLong;
 

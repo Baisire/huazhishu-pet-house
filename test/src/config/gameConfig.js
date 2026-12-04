@@ -7,7 +7,7 @@ window.HZ = window.HZ || {};
 HZ.DEV = true;
 
 HZ.CONFIG = {
-  version: 'test-v006',
+  version: 'test-v007',
 
   // 虚拟分辨率：高度固定 360，宽度按屏幕比例算，保证铺满不变形
   virtual: { height: 360, minWidth: 460, maxWidth: 900 },
@@ -51,6 +51,14 @@ HZ.CONFIG = {
     { id: 'clean', name: '清洁', max: 100, initial: 90, decayPerHour: 3.5, weight: 0.20, color: '#9ad6a0' },
     { id: 'happy', name: '心情', max: 100, initial: 70, decayPerHour: 3, weight: 0.25, color: '#f28fae' }
   ],
+
+  // 多鼠（test-v007）：names/furs 按领养顺序取；furColors 只用于名牌色点
+  mice: {
+    names: ['团子', '麻薯'],
+    furs: ['default', 'cream'],
+    furColors: { default: '#a9a8b2', cream: '#ead2a8' },
+    max: 2
+  },
 
   // 离线段折算（2.1）
   offline: { factor: 0.8, capHours: 10 },
@@ -138,6 +146,8 @@ HZ.CONFIG = {
     seedPerAd: 50,
     roomCap: 12,        // 同屏摆放上限（不含 5 个固定物件）
     placeHappy: 5,      // 每件家具首次摆放开心加成
+    // 领养第二只（test-v007）：教程完成后、最高等级达标、瓜子够才能领养
+    adoptMouse: { price: 300, unlockLevel: 3, startLevel: 2, maxMice: 2 },
     // 家具合法摆放区间（view/furniture.js 与存档夹紧共用，core 不 import view）
     furnitureBounds: {
       x: { min: 8, max: 632 },

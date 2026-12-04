@@ -14,25 +14,134 @@ HZ.State = (function () {
     return Math.max(0, Math.min(max, v));
   }
 
+  // ---------------- 多鼠（v6）：mice[] 是唯一真源 ----------------
+
+  // 轻量兜底：数组存在且非空就直接用，避免每帧读取都重建对象
+  function ensureMice(state) {
+    if (!Array.isArray(state.mice) || !state.mice.length) {
+      state.mice = HZ.Save.normalizeMice(state.mice);
+    }
+    return state.mice;
+  }
+
+  function mouseById(state, id) {
+    const mice = (state && Array.isArray(state.mice)) ? state.mice : [];
+    return mice.find(function (m) { return m && m.id === id; }) || null;
+  }
+
+  function activeMouse(state) {
+    const mice = ensureMice(state);
+    return mouseById(state, state.activeMouseId) || mice[0] || null;
+  }
+
+  function maxLevel(state) {
+    const mice = ensureMice(state);
+    let max = 0;
+    mice.forEach(function (m) {
+      const lv = Number(m && m.level);
+      if (isFinite(lv) && lv > max) max = lv;
+    });
+    return max;
+  }
+
+  // 顶层 stats/level/exp/cooldowns 只做 active 鼠的非枚举别名：
+  // 不参与 JSON.stringify（不形成第二份真源），HUD/scene 旧读写无需改写。
+  function defineActiveAliases(state) {
+    ['stats', 'level', 'exp', 'cooldowns'].forEach(function (key) {
+      Object.defineProperty(state, key, {
+        enumerable: false,
+        configurable: true,
+        get: function () {
+          const m = activeMouse(state);
+          return m ? m[key] : undefined;
+        },
+        set: function (v) {
+          const m = activeMouse(state);
+          if (m) m[key] = v;
+        }
+      });
+    });
+  }
+
+  function selectMouse(state, id) {
+    const m = mouseById(state, id);
+    if (!m) return null;
+    state.activeMouseId = m.id;
+    return m;
+  }
+
+  function mouseAway(state, id) {
+    const exp = state && state.expedition;
+    const slots = (exp && Array.isArray(exp.slots)) ? exp.slots : [];
+    return slots.some(function (s) { return !!s && s.mouseId === id; });
+  }
+
+  // 派遣对象：active 在家就用 active；否则第一只在家的鼠；都出门返回 null
+  function dispatchMouse(state) {
+    const active = activeMouse(state);
+    if (active && !mouseAway(state, active.id)) return active;
+    const mice = ensureMice(state);
+    for (let i = 0; i < mice.length; i++) {
+      if (!mouseAway(state, mice[i].id)) return mice[i];
+    }
+    return null;
+  }
+
+  function nextMouseId(mice) {
+    const used = {};
+    mice.forEach(function (m) { used[m.id] = true; });
+    let n = mice.length + 1;
+    while (used['m_' + n]) n += 1;
+    return 'm_' + n;
+  }
+
+  function adoptCfg() {
+    return (C.economy && C.economy.adoptMouse) ||
+      { price: 300, unlockLevel: 3, startLevel: 2, maxMice: (C.mice && C.mice.max) || 2 };
+  }
+
+  // 领养第二只：所有校验先做完，失败不产生任何副作用（不扣瓜子、不日切）
+  function adoptMouse(state, now) {
+    const cfg = adoptCfg();
+    const mice = ensureMice(state);
+    if (!tutorialDone(state)) return { ok: false, reason: '教程完成后才能领养' };
+    if (mice.length >= (cfg.maxMice || 2)) {
+      return { ok: false, reason: '已经有 ' + mice.length + ' 只鼠鼠了' };
+    }
+    if (maxLevel(state) < cfg.unlockLevel) {
+      return { ok: false, reason: '需要 Lv' + cfg.unlockLevel };
+    }
+    if (state.seeds < cfg.price) return { ok: false, reason: '瓜子不够' };
+
+    const idx = mice.length;
+    const names = (C.mice && C.mice.names) || [];
+    const furs = (C.mice && C.mice.furs) || [];
+    const m = HZ.Save.emptyMouse(
+      nextMouseId(mice),
+      names[idx] || ('鼠鼠' + (idx + 1)),
+      furs[idx] || 'default'
+    );
+    m.level = Math.max(1, Math.min(C.level.maxLevel, cfg.startLevel || 2));
+
+    state.seeds -= cfg.price;
+    mice.push(m);
+    return { ok: true, mouse: m, price: cfg.price };
+  }
+
   function create() {
-    const stats = {};
-    C.stats.forEach(function (s) { stats[s.id] = s.initial; });
-    const cooldowns = {};
-    C.actions.forEach(function (a) { cooldowns[a.id] = 0; });
     const now = Date.now();
     const progress = HZ.Save.emptyProgress();
     progress.tasks.day = dayKey(now);
-    return {
+    const first = HZ.Save.emptyMouse('m_1');
+    const state = {
       v: HZ.Save.VERSION,
       createdAt: now,
       lastTickAt: now,
-      stats: stats,
-      level: 1,
-      exp: 0,
+      mice: [first],
+      activeMouseId: first.id,
       seeds: 0,
       materials: 0,
       photos: { owned: [], dupSeeds: 0 },
-      cooldowns: cooldowns,
       daily: { key: dayKey(now), counts: {} },
       expedition: { slots: [null, null] },
       lastResult: null,
@@ -41,6 +150,8 @@ HZ.State = (function () {
       progress: progress,
       work: HZ.Save.emptyWork(now)
     };
+    defineActiveAliases(state);
+    return state;
   }
 
   // 房间数据归一：脏档/手改档的非法元素在这一层剔除，保证后续绘制安全
@@ -313,6 +424,7 @@ HZ.State = (function () {
 
 
   // 按时间差结算衰减。offline=true 时按 0.8 系数、最多 10 小时。
+  // 多鼠：每只鼠各自吃一份衰减（离线折算对每只都生效）
   function tick(state, now, offline) {
     // 跨自然日自动日切：动作次数 / 广告次数 / 日常任务一起重置
     rollDay(state, now);
@@ -326,77 +438,91 @@ HZ.State = (function () {
     state.lastTickAt = now;
     if (hours <= 0) return;
 
-    // 其余三项中低于 30 的数量，决定心情的额外衰减
-    const deficit = C.stats.filter(function (s) {
-      return s.id !== 'happy' && state.stats[s.id] < 30;
-    }).length;
+    ensureMice(state).forEach(function (m) {
+      // 其余三项中低于 30 的数量，决定这只鼠心情的额外衰减
+      const deficit = C.stats.filter(function (s) {
+        return s.id !== 'happy' && m.stats[s.id] < 30;
+      }).length;
 
-    C.stats.forEach(function (def) {
-      let decay = def.decayPerHour * hours;
-      if (def.id === 'happy') decay += Math.min(4.5, deficit * 1.5) * hours;
-      state.stats[def.id] = clamp(state.stats[def.id] - decay, def.max);
+      C.stats.forEach(function (def) {
+        let decay = def.decayPerHour * hours;
+        if (def.id === 'happy') decay += Math.min(4.5, deficit * 1.5) * hours;
+        m.stats[def.id] = clamp(m.stats[def.id] - decay, def.max);
+      });
     });
   }
 
-  // 状态分：四项加权平均，0–100
-  function statusScore(state) {
+  // 状态分：四项加权平均，0–100；默认当前鼠
+  function statusScore(state, mouse) {
+    const m = mouse || activeMouse(state);
+    if (!m) return 0;
     let sum = 0;
     C.stats.forEach(function (def) {
-      sum += (state.stats[def.id] / def.max) * def.weight * 100;
+      sum += (m.stats[def.id] / def.max) * def.weight * 100;
     });
     return sum;
   }
 
-  // 任一数值低于 10 进入"蔫"状态
-  function isTired(state) {
-    return C.stats.some(function (def) { return state.stats[def.id] < 10; });
+  // 任一数值低于 10 进入"蔫"状态；默认当前鼠
+  function isTired(state, mouse) {
+    const m = mouse || activeMouse(state);
+    if (!m) return false;
+    return C.stats.some(function (def) { return m.stats[def.id] < 10; });
   }
 
   function expNeeded(level) {
     return C.level.expBase + C.level.expStep * (level - 1);
   }
 
-  function addExp(state, n) {
-    state.exp += n;
+  function addExp(state, n, mouse) {
+    const m = mouse || activeMouse(state);
+    if (!m) return 0;
+    m.exp += n;
     let leveled = 0;
-    while (state.level < C.level.maxLevel && state.exp >= expNeeded(state.level)) {
-      state.exp -= expNeeded(state.level);
-      state.level += 1;
+    while (m.level < C.level.maxLevel && m.exp >= expNeeded(m.level)) {
+      m.exp -= expNeeded(m.level);
+      m.level += 1;
       leveled += 1;
     }
     return leveled;
   }
 
-  function title(state) {
-    const idx = Math.min(state.level - 1, C.level.titles.length - 1);
+  function title(state, mouse) {
+    const m = mouse || activeMouse(state);
+    const level = m ? m.level : 1;
+    const idx = Math.min(level - 1, C.level.titles.length - 1);
     return C.level.titles[idx];
   }
 
-  function actionReadyIn(state, actionId, now) {
-    const readyAt = state.cooldowns[actionId] || 0;
+  function actionReadyIn(state, actionId, now, mouse) {
+    const m = mouse || activeMouse(state);
+    const readyAt = (m && m.cooldowns[actionId]) || 0;
     return Math.max(0, readyAt - now);
   }
 
-  function doAction(state, actionId, now) {
+  function doAction(state, actionId, now, mouse) {
+    const m = mouse || activeMouse(state);
+    if (!m) return { ok: false, reason: '没有鼠鼠' };
     rollDay(state, now);
     const def = C.actions.find(function (a) { return a.id === actionId; });
     if (!def) return { ok: false, reason: '未知动作' };
 
-    const wait = actionReadyIn(state, def.id, now);
+    const wait = actionReadyIn(state, def.id, now, m);
     if (wait > 0) return { ok: false, reason: 'cd', remainSec: Math.ceil(wait / 1000) };
 
+    // 每日次数是全局共享（沿用 v005 daily.counts），避免多鼠刷满日常
     const used = state.daily.counts[def.id] || 0;
     if (used >= def.dailyLimit) return { ok: false, reason: '今天的次数用完了' };
 
     const statDef = C.stats.find(function (s) { return s.id === def.stat; });
-    state.stats[def.stat] = clamp(state.stats[def.stat] + def.value, statDef.max);
-    state.cooldowns[def.id] = now + def.cooldownSec * 1000;
+    m.stats[def.stat] = clamp(m.stats[def.stat] + def.value, statDef.max);
+    m.cooldowns[def.id] = now + def.cooldownSec * 1000;
     state.daily.counts[def.id] = used + 1;
 
     // v005 日常任务：喂食 / 洗澡在动作成功时计数
     if (def.id === 'feed' || def.id === 'bath') bumpTask(state, def.id, 1);
 
-    const leveled = addExp(state, def.exp);
+    const leveled = addExp(state, def.exp, m);
     return { ok: true, def: def, leveled: leveled };
   }
 
@@ -419,7 +545,7 @@ HZ.State = (function () {
   function ensureExpedition(state) {
     const exp = state.expedition;
     if (!exp || typeof exp !== 'object' || !Array.isArray(exp.slots)) {
-      state.expedition = HZ.Save.normalizeExpedition(exp);
+      state.expedition = HZ.Save.normalizeExpedition(exp, state.mice);
     }
     while (state.expedition.slots.length < (C.expeditionSlots || []).length) {
       state.expedition.slots.push(null);
@@ -444,8 +570,12 @@ HZ.State = (function () {
     return ensurePhotos(state).owned.length;
   }
 
-  function hasExpedition(state) {
+  // mouseId 为空：任意在途即 true（旧调用/入口可见性）；传入时只看这只鼠
+  function hasExpedition(state, mouseId) {
     const exp = ensureExpedition(state);
+    if (mouseId != null) {
+      return exp.slots.some(function (s) { return !!s && s.mouseId === mouseId; });
+    }
     return exp.slots.some(function (s) { return !!s; });
   }
 
@@ -461,7 +591,8 @@ HZ.State = (function () {
     };
   }
 
-  // 派遣：状态分不再拦截，快照分数留到结算判空手
+  // 派遣：状态分不再拦截，快照分数留到结算判空手。
+  // owner 默认为「active 在家则 active，否则第一只在家的鼠」；同一只鼠只能占一个槽。
   function startExpedition(state, slotKind, tierId, now, opts) {
     const ignoreLevel = !!(opts && opts.ignoreLevel);
     const sd = slotDef(slotKind);
@@ -471,19 +602,26 @@ HZ.State = (function () {
     if (!Array.isArray(def.slots) || def.slots.indexOf(sd.id) < 0) {
       return { ok: false, reason: '这个档位不在' + sd.name };
     }
-    // 新手引导第 3 步需要在新档 Lv1 就能派 10 分钟档：由 main 传 ignoreLevel
-    if (!ignoreLevel && state.level < sd.unlockLevel) {
+
+    const owner = (opts && opts.mouseId) ? mouseById(state, opts.mouseId) : dispatchMouse(state);
+    if (!owner) return { ok: false, reason: '没有在家的鼠鼠' };
+
+    // 等级校验用被派遣的这只鼠；新手引导第 3 步由 main 传 ignoreLevel
+    if (!ignoreLevel && owner.level < sd.unlockLevel) {
       return { ok: false, reason: 'Lv' + sd.unlockLevel + ' 解锁' + sd.name };
     }
-    if (!ignoreLevel && state.level < def.unlockLevel) {
+    if (!ignoreLevel && owner.level < def.unlockLevel) {
       return { ok: false, reason: 'Lv' + def.unlockLevel + ' 解锁' };
     }
 
     const exp = ensureExpedition(state);
     const index = slotIndex(sd.id);
     if (exp.slots[index]) return { ok: false, reason: '这个槽位还在探险' };
+    if (exp.slots.some(function (s) { return !!s && s.mouseId === owner.id; })) {
+      return { ok: false, reason: '这只鼠还在探险' };
+    }
 
-    const score = statusScore(state);
+    const score = statusScore(state, owner);
     exp.slots[index] = {
       id: def.id,
       name: def.name,
@@ -491,9 +629,14 @@ HZ.State = (function () {
       startAt: now,
       endsAt: now + def.durationSec * 1000,
       score: score,
+      mouseId: owner.id,
+      mouseName: owner.name,
       claimed: false
     };
-    return { ok: true, def: def, slot: sd.id, index: index };
+    return {
+      ok: true, def: def, slot: sd.id, index: index,
+      mouseId: owner.id, mouseName: owner.name
+    };
   }
 
   function tierMul(score) {
@@ -520,6 +663,11 @@ HZ.State = (function () {
     const isLong = def.durationSec >= rules.longDurationSec;
     const empty = isLong && e.score < rules.minScoreForLong;
 
+    // 结算只作用于槽位对应的鼠（旧 v5 槽位已在迁移/归一补上 m_1）
+    const owner = mouseById(state, e.mouseId) || activeMouse(state);
+    const ownerId = owner ? owner.id : '';
+    const ownerName = owner ? owner.name : (e.mouseName || '');
+
     let seeds = 0;
     let material = false;
     let photoId = null;
@@ -527,7 +675,7 @@ HZ.State = (function () {
     let dupSeeds = 0;
 
     if (empty) {
-      state.stats.clean = clamp(state.stats.clean - rules.emptyPenaltyClean, 100);
+      if (owner) owner.stats.clean = clamp(owner.stats.clean - rules.emptyPenaltyClean, 100);
     } else {
       seeds = Math.round(def.seedBase * tierMul(e.score));
       material = Math.random() < def.materialRate;
@@ -569,7 +717,9 @@ HZ.State = (function () {
       photoId: photoId,
       photoName: photo ? photo.name : '',
       dup: dup,
-      dupSeeds: dupSeeds
+      dupSeeds: dupSeeds,
+      mouseId: ownerId,
+      mouseName: ownerName
     };
     return state.lastResult;
   }
@@ -838,19 +988,23 @@ HZ.State = (function () {
     // 读档/坏档早退都不能继承上一局的内存轮次
     workRound = null;
     const data = HZ.Save.read();
-    if (!data || !data.stats) return create();
+    if (!data) return create();
 
     const base = create();
     const state = Object.assign(base, data);
-    state.stats = Object.assign({}, base.stats, data.stats);
-    state.cooldowns = Object.assign({}, base.cooldowns, data.cooldowns);
+
+    // v6：mice[] 是唯一真源，先归一数组与 active，再挂 active 别名
+    state.mice = HZ.Save.normalizeMice(data.mice);
+    state.activeMouseId = HZ.Save.normalizeActiveMouseId(data.activeMouseId, state.mice);
+    defineActiveAliases(state);
+
     state.daily = data.daily || base.daily;
     state.ad = data.ad || base.ad;
     state.room = data.room || base.room;
     ensureRoom(state);
 
     // v3 结构兜底（save.read 已迁移，这里防手改档）
-    state.expedition = HZ.Save.normalizeExpedition(state.expedition);
+    state.expedition = HZ.Save.normalizeExpedition(state.expedition, state.mice);
     state.photos = HZ.Save.normalizePhotos(state.photos);
     // v4 结构兜底：progress 缺失/脏字段收窄
     state.progress = HZ.Save.normalizeProgress(data.progress);
@@ -868,6 +1022,13 @@ HZ.State = (function () {
   return {
     create: create,
     loadOrCreate: loadOrCreate,
+    activeMouse: activeMouse,
+    mouseById: mouseById,
+    selectMouse: selectMouse,
+    adoptMouse: adoptMouse,
+    mouseAway: mouseAway,
+    dispatchMouse: dispatchMouse,
+    maxLevel: maxLevel,
     tick: tick,
     statusScore: statusScore,
     isTired: isTired,

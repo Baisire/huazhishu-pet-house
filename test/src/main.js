@@ -15,7 +15,8 @@ window.HZ = window.HZ || {};
 
   let view = { scale: 1, ox: 0, oy: 0, dpr: 1 };
   let state = null;
-  let mouse = null;
+  let mouse = null;         // 当前（active）鼠的视图引用，保留旧变量减少改动
+  let views = {};           // mouseId -> Mouse 视图；mouse 始终指向 active 那一只
   let speedMul = 1;
   let timeOffset = 0;
   let lastFrame = 0;
@@ -73,6 +74,146 @@ window.HZ = window.HZ || {};
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return m + ' 分 ' + (s < 10 ? '0' + s : s) + ' 秒';
+  }
+
+  // ---------------- 多鼠视图（test-v007） ----------------
+  // 每只鼠一个 Mouse 视图；mouse 变量始终指向 active。视图位置不落档，读档后按序错开。
+  function syncViews(s, opts) {
+    opts = opts || {};
+    const door = opts.doorIds || {};
+    const seen = {};
+    s.mice.forEach(function (m, i) {
+      seen[m.id] = true;
+      let v = views[m.id];
+      if (!v) {
+        v = HZ.Mouse.create(HZ.Scene.BANDS.groundLine);
+        if (door[m.id]) {
+          // 领养后从门口走进来
+          v.x = 40;
+          v.y = 270;
+          HZ.Mouse.walkTo(v, 360, 268);
+        } else {
+          // 新档/读档：两只错开站位，避免叠在一起
+          v.x = 300 + i * 100;
+          v.y = HZ.Scene.BANDS.groundLine;
+          v.targetX = v.x;
+          v.targetY = v.y;
+        }
+        views[m.id] = v;
+      }
+      v.away = HZ.State.mouseAway(s, m.id);
+    });
+    Object.keys(views).forEach(function (id) {
+      if (!seen[id]) delete views[id];
+    });
+    const firstId = s.mice.length ? s.mice[0].id : null;
+    mouse = views[s.activeMouseId] || (firstId ? views[firstId] : null) || null;
+  }
+
+  // 叠在一起时取 y 更大（更靠前）的那只；away 的鼠不参与
+  function hitMouseAt(x, y) {
+    let best = null;
+    state.mice.forEach(function (m) {
+      const v = views[m.id];
+      if (!v || v.away) return;
+      if (!HZ.Mouse.hitTest(v, x, y)) return;
+      if (!best || v.y >= best.view.y) best = { mouse: m, view: v };
+    });
+    return best;
+  }
+
+  function anyMouseHome() {
+    return state.mice.some(function (m) {
+      const v = views[m.id];
+      return !!v && !v.away;
+    });
+  }
+
+  // 名牌：色点 + 名字，Canvas 基本图形；active 用亮色描边
+  function drawNameTag(ctx, m, v, active) {
+    const cfg = HZ.CONFIG.mice || {};
+    const color = (cfg.furColors && cfg.furColors[m.fur]) || '#cbc9d2';
+    const img = HZ.Assets.get('mouse');
+    const ih = img ? (img.naturalHeight || img.height || 1) : 1;
+    const iw = img ? (img.naturalWidth || img.width || 1) : 1;
+    const depth = Math.max(0, Math.min(1, (v.y - 188) / (320 - 188)));
+    const h = 96 * (0.92 + depth * 0.14);
+    const tagY = Math.max(4, Math.round(v.y - h - 11));
+
+    ctx.save();
+    ctx.font = 'bold 8px "Microsoft YaHei", sans-serif';
+    const tw = ctx.measureText(m.name).width;
+    const w = Math.round(tw + 18);
+    const hh = 13;
+    let x = Math.round(v.x - w / 2);
+    x = Math.max(4, Math.min(636 - w, x));
+
+    ctx.fillStyle = 'rgba(42,28,18,0.80)';
+    ctx.fillRect(x, tagY, w, hh);
+    ctx.fillStyle = active ? 'rgba(242,193,78,0.85)' : 'rgba(255,236,200,0.22)';
+    ctx.fillRect(x, tagY, w, 1);
+    ctx.fillRect(x, tagY + hh - 1, w, 1);
+    ctx.fillRect(x, tagY, 1, hh);
+    ctx.fillRect(x + w - 1, tagY, 1, hh);
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x + 7, tagY + hh / 2, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = active ? '#f7e9cf' : 'rgba(247,233,207,0.72)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(m.name, x + 12, tagY + hh / 2 + 0.5);
+    ctx.restore();
+  }
+
+  // drawWorld 只画 active（不改 view/scene）；其余在家的鼠在这里补画。
+  // 绘制顺序：其他鼠 → active 脚下高亮圈 → 所有在家的名牌。
+  function drawExtraMice(ctx, now) {
+    state.mice.forEach(function (m) {
+      if (m.id === state.activeMouseId) return;
+      const v = views[m.id];
+      if (v && !v.away) HZ.Mouse.draw(ctx, v, now);
+    });
+
+    const av = views[state.activeMouseId];
+    if (av && !av.away) {
+      ctx.save();
+      // 深色垫底 + 亮黄细线，木屑上也能看清（fence 之前绘制）
+      ctx.strokeStyle = 'rgba(59,36,22,0.62)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(av.x, av.y - 1, 29, 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,214,102,0.95)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(av.x, av.y - 1, 29, 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    state.mice.forEach(function (m) {
+      const v = views[m.id];
+      if (!v || v.away) return;
+      drawNameTag(ctx, m, v, m.id === state.activeMouseId);
+    });
+  }
+
+  // 领养第二只：条件校验在 state，成功后新视图从门口走入，不自动切 active
+  function adoptSecond() {
+    const res = HZ.State.adoptMouse(state, clock());
+    if (!res.ok) {
+      HZ.Effects.toast(res.reason);
+      return;
+    }
+    const door = {};
+    door[res.mouse.id] = true;
+    syncViews(state, { doorIds: door });
+    HZ.HUD.setPanel(null);
+    save();
+    HZ.Effects.toast('新伙伴在门口，点它切换');
   }
 
   // ---------------- 新手引导（遮罩式，6 步） ----------------
@@ -167,7 +308,7 @@ window.HZ = window.HZ || {};
 
   function doCare(id) {
     if (mouse.away) {
-      HZ.Effects.toast('鼠鼠出门探险了，等它回来');
+      HZ.Effects.toast(anyMouseHome() ? '它出门了，点另一只鼠切换' : '鼠鼠都出门了');
       return false;
     }
     const res = HZ.State.doAction(state, id, clock());
@@ -203,23 +344,32 @@ window.HZ = window.HZ || {};
 
   function touchObject(o) {
     if (mouse.away) {
-      HZ.Effects.toast('鼠鼠出门探险了，等它回来');
+      HZ.Effects.toast(anyMouseHome() ? '它出门了，点另一只鼠切换' : '鼠鼠都出门了');
       return;
     }
     if (mouse.state === 'walk') return;
 
+    // 记下发起时的 active：走过去的途中若玩家切换了鼠，回调不再作用到新 active
+    const ownerId = state.activeMouseId;
+    const actor = mouse;
+    const stillOwner = function () {
+      return state.activeMouseId === ownerId && mouse === actor;
+    };
+
     const careId = OBJECT_CARE[o.id];
     if (o.id === 'hideout') {
-      HZ.Mouse.walkTo(mouse, o.standX, o.standY, function () {
+      HZ.Mouse.walkTo(actor, o.standX, o.standY, function () {
+        if (!stillOwner()) return;
         HZ.Effects.toast('鼠鼠钻进纸箱窝里了');
-        HZ.Mouse.act(mouse, 'pet', 900);
+        HZ.Mouse.act(actor, 'pet', 900);
         state.stats.happy = Math.min(100, state.stats.happy + 5);
         save();
       });
       return;
     }
 
-    HZ.Mouse.walkTo(mouse, o.standX, o.standY, function () {
+    HZ.Mouse.walkTo(actor, o.standX, o.standY, function () {
+      if (!stillOwner()) return;
       doCare(careId);
     });
   }
@@ -234,8 +384,10 @@ window.HZ = window.HZ || {};
       return;
     }
     HZ.HUD.setPanel(null);
-    mouse.away = true;
-    HZ.Effects.toast('鼠鼠出发啦：' + res.def.name);
+    // 只隐藏被派出的那只，不自动切 active
+    const v = views[res.mouseId];
+    if (v) v.away = true;
+    HZ.Effects.toast((res.mouseName || '鼠鼠') + '出发啦：' + res.def.name);
     if (guide) setTutorialStep(4);
     save();
   }
@@ -255,31 +407,34 @@ window.HZ = window.HZ || {};
     // 引导第 5 步：结算面板优先弹出，先挂起遮罩；收下结算后由 closePanel 续到第 6 步
     if (TUT.active && TUT.step === 5) TUT.suspended = true;
 
-    const remaining = HZ.State.hasExpedition(state);
-    if (!remaining) {
+    // 只让结算结果对应的鼠归宅；另一只不受影响
+    const ownerId = result.mouseId;
+    const v = views[ownerId] || mouse;
+    const stillAway = HZ.State.mouseAway(state, ownerId);
+    if (!stillAway) {
       // 归宅最小表演：从左侧门口走入房间，走行动画复用 Mouse.walkTo
       // 出门前若正在吃/玩，actT 会在 away 期冻结；先用公开 API 清掉动作与 running 标记，
       // 否则 mouse.js 的 actT 分支会压过 walk，鼠鼠会停在门口（不改 mouse.js 内部）
-      HZ.Mouse.act(mouse, 'idle', 0);
-      mouse.away = false;
-      mouse.x = 40;
-      mouse.y = 270;
-      mouse.facing = 1;
-      HZ.Mouse.walkTo(mouse, 330, 268);
+      HZ.Mouse.act(v, 'idle', 0);
+      v.away = false;
+      v.x = 40;
+      v.y = 270;
+      v.facing = 1;
+      HZ.Mouse.walkTo(v, 330, 268);
 
       if (result.empty) {
         HZ.Effects.toast('鼠鼠空手而归，还弄脏了');
-        HZ.Effects.spawnDust(mouse.x + 34, 258, 10);
+        HZ.Effects.spawnDust(v.x + 34, 258, 10);
       } else if (result.dup) {
         HZ.Effects.toast('收到重复照片，折算 +' + (result.dupSeeds || 20) + ' 瓜子');
-        HZ.Effects.spawnStars(mouse.x + 34, 206, '#ffd54f', 12);
+        HZ.Effects.spawnStars(v.x + 34, 206, '#ffd54f', 12);
       } else {
         HZ.Effects.toast(result.photoId ? '带回了新照片：' + result.photoName : '鼠鼠回来啦');
-        HZ.Effects.spawnStars(mouse.x + 34, 206, '#ffd54f', 12);
+        HZ.Effects.spawnStars(v.x + 34, 206, '#ffd54f', 12);
       }
     } else {
-      // 另一个槽位还在探险：鼠鼠继续留在外面，先只结算收益
-      mouse.away = true;
+      // 这只鼠还有另一个在途槽（v5 双槽遗留）：保持出门，先只结算收益
+      v.away = true;
       if (result.dup) {
         HZ.Effects.toast('收到重复照片，折算 +' + (result.dupSeeds || 20) + ' 瓜子');
       }
@@ -523,9 +678,10 @@ window.HZ = window.HZ || {};
         if (intent.name === 'expedition') {
           const unlock = (HZ.CONFIG.expeditionSlots[0] || { unlockLevel: 2 }).unlockLevel;
           // 低等级但有在途/待领取订单时仍允许进面板，避免旧档奖励卡死；
-          // 引导第 3 步临时放行，让新档 Lv1 能完成「派遣 10 分钟」
+          // 引导第 3 步临时放行，让新档 Lv1 能完成「派遣 10 分钟」。
+          // 入口可见性按任意鼠最高等级判断，切到 Lv2 新鼠不会锁死。
           const guideOpen = TUT.active && TUT.step === 3;
-          if (state.level < unlock && !guideOpen && !HZ.State.hasExpedition(state)) {
+          if (HZ.State.maxLevel(state) < unlock && !guideOpen && !HZ.State.hasExpedition(state)) {
             HZ.Effects.toast('Lv' + unlock + ' 解锁探险');
             return;
           }
@@ -666,7 +822,8 @@ window.HZ = window.HZ || {};
         state = HZ.State.loadOrCreate();
         // 读档/重置后把 lastTickAt 对齐到游戏时钟，避免 DEV 加速积累的偏移被下一帧当成离线间隔
         state.lastTickAt = clock();
-        mouse.away = HZ.State.hasExpedition(state);
+        // 按存档里的 mice 重建/复用视图，删掉上一局多余的第二只
+        syncViews(state);
         HZ.HUD.setPanel(null);
         TUT.active = false;
         TUT.suspended = false;
@@ -679,7 +836,9 @@ window.HZ = window.HZ || {};
         HZ.State.clearWorkRound();
         state = HZ.State.create();
         state.lastTickAt = clock();
-        mouse = HZ.Mouse.create(HZ.Scene.BANDS.groundLine);
+        // 整局重来：丢掉所有旧视图，避免第二只的鬼影
+        views = {};
+        syncViews(state);
         HZ.HUD.setPanel(null);
         HZ.Effects.clear();
         HZ.Effects.toast('已重置');
@@ -762,6 +921,7 @@ window.HZ = window.HZ || {};
       if (HZ.HUD.getPanel() === 'shop') {
         if (!r) return;
         if (r.kind === 'closePanel') { HZ.HUD.setPanel(null); return; }
+        if (r.kind === 'adopt') { adoptSecond(); return; }
         if (r.kind === 'shopItem') beginShopCandidate(r.id, p, e.pointerId);
         return;
       }
@@ -775,27 +935,34 @@ window.HZ = window.HZ || {};
       return;
     }
 
-    // 0) 已摆放家具：按下即准备拖动（点一下不动就什么也不做）
+    // 0) 先判鼠鼠（多鼠：叠在一起取更靠前的那只）。点非 active 鼠=切换并抚摸，
+    //    点 active 鼠=抚摸；鼠的命中优先于固定物件/空地。
+    const mouseHit = hitMouseAt(p.x, p.y);
+    if (mouseHit) {
+      if (mouseHit.mouse.id !== state.activeMouseId) {
+        HZ.State.selectMouse(state, mouseHit.mouse.id);
+        mouse = views[mouseHit.mouse.id];
+        save();
+      }
+      doCare('pet');
+      return;
+    }
+
+    // 1) 已摆放家具：按下即准备拖动（点一下不动就什么也不做）
     const placed = HZ.Furniture.hitPlaced(state, p.x, p.y);
     if (placed) {
       beginMoveCandidate(placed, p, e.pointerId);
       return;
     }
 
-    // 1) 先判可交互物件
+    // 2) 可交互物件
     const obj = HZ.Scene.hitObject(p.x, p.y);
     if (obj && !mouse.away) {
       touchObject(obj);
       return;
     }
 
-    // 2) 再判鼠鼠本体：抚摸
-    if (!mouse.away && HZ.Mouse.hitTest(mouse, p.x, p.y)) {
-      doCare('pet');
-      return;
-    }
-
-    // 3) 点空地：走到目标位置
+    // 3) 点空地：active 在家才走过去
     if (!mouse.away && mouse.state !== 'walk' && HZ.Mouse.canWalk(p.x, p.y)) {
       HZ.Mouse.walkTo(mouse, p.x, p.y);
     }
@@ -876,12 +1043,17 @@ window.HZ = window.HZ || {};
       HZ.Effects.toast('打工结算 · +' + workDone.total + ' 瓜子');
     }
 
-    HZ.Mouse.update(mouse, dt, now);
+    // 每只鼠各跑各的状态机（away 的鼠在 Mouse.update 内直接返回）
+    Object.keys(views).forEach(function (id) {
+      HZ.Mouse.update(views[id], dt, now);
+    });
     HZ.Effects.update(dt);
 
     bctx.clearRect(0, 0, VW, VH);
     HZ.Scene.drawBg(bctx);
     HZ.Scene.drawWorld(bctx, state, now, mouse, drag && drag.source === 'placed' ? drag.uid : null);
+    // drawWorld 仍只画 active；其他在家的鼠、名牌、active 高亮圈在 fence/light 之前补画
+    drawExtraMice(bctx, now);
     HZ.Effects.draw(bctx);
     HZ.Scene.drawFence(bctx);
     HZ.Scene.drawLight(bctx);
@@ -915,8 +1087,8 @@ window.HZ = window.HZ || {};
     resize();
     HZ.Scene.init();
     state = HZ.State.loadOrCreate();
-    mouse = HZ.Mouse.create(HZ.Scene.BANDS.groundLine);
-    mouse.away = HZ.State.hasExpedition(state);
+    views = {};
+    syncViews(state);
     // 新档首进：先引导；老玩家每日首次进入：自动弹「今日」面板
     if (!HZ.State.tutorialDone(state)) startTutorial();
     else if (state.progress.lastCheckinDate !== HZ.State.dayKey(clock())) HZ.HUD.setPanel('today');
