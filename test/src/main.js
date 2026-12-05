@@ -129,10 +129,11 @@ window.HZ = window.HZ || {};
     });
   }
 
-  // 名牌：色点 + 名字，Canvas 基本图形；active 用亮色描边
+  // 名牌：色点 + 名字，Canvas 基本图形；active 用亮色描边。蔫鼠名字后追加「· 蔫」。
   function drawNameTag(ctx, m, v, active) {
     const cfg = HZ.CONFIG.mice || {};
     const color = (cfg.furColors && cfg.furColors[m.fur]) || '#cbc9d2';
+    const label = HZ.State.isGlum(state, m) ? (m.name + ' · 蔫') : m.name;
     const img = HZ.Assets.get('mouse');
     const ih = img ? (img.naturalHeight || img.height || 1) : 1;
     const iw = img ? (img.naturalWidth || img.width || 1) : 1;
@@ -142,7 +143,7 @@ window.HZ = window.HZ || {};
 
     ctx.save();
     ctx.font = 'bold 8px "Microsoft YaHei", sans-serif';
-    const tw = ctx.measureText(m.name).width;
+    const tw = ctx.measureText(label).width;
     const w = Math.round(tw + 18);
     const hh = 13;
     let x = Math.round(v.x - w / 2);
@@ -164,7 +165,7 @@ window.HZ = window.HZ || {};
     ctx.fillStyle = active ? '#f7e9cf' : 'rgba(247,233,207,0.72)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(m.name, x + 12, tagY + hh / 2 + 0.5);
+    ctx.fillText(label, x + 12, tagY + hh / 2 + 0.5);
     ctx.restore();
   }
 
@@ -199,6 +200,16 @@ window.HZ = window.HZ || {};
       if (!v || v.away) return;
       drawNameTag(ctx, m, v, m.id === state.activeMouseId);
     });
+  }
+
+  // 启动/读档后：只提示第一只蔫鼠一次，不逐只刷屏。返回是否实际提示。
+  function notifyGlumOnce() {
+    const m = state.mice.find(function (mm) {
+      return HZ.State.isGlum(state, mm);
+    });
+    if (!m) return false;
+    HZ.Effects.toast(m.name + ' 独自在家有点蔫，陪陪它');
+    return true;
   }
 
   // 领养第二只：条件校验在 state，成功后新视图从门口走入，不自动切 active
@@ -363,6 +374,7 @@ window.HZ = window.HZ || {};
         HZ.Effects.toast('鼠鼠钻进纸箱窝里了');
         HZ.Mouse.act(actor, 'pet', 900);
         state.stats.happy = Math.min(100, state.stats.happy + 5);
+        HZ.State.relieveLonely(state, HZ.CONFIG.companionship.hideoutRelief);
         save();
       });
       return;
@@ -829,7 +841,9 @@ window.HZ = window.HZ || {};
         TUT.suspended = false;
         HZ.HUD.setGuideUnlock(null);
         if (!HZ.State.tutorialDone(state)) startTutorial();
-        HZ.Effects.toast('已读档');
+        save();
+        // 蔫提示优先：有蔫鼠时不再弹「已读档」，避免把陪伴提示盖掉
+        if (!notifyGlumOnce()) HZ.Effects.toast('已读档');
         break;
       case 'doReset':
         HZ.Save.clear();
@@ -1092,6 +1106,7 @@ window.HZ = window.HZ || {};
     // 新档首进：先引导；老玩家每日首次进入：自动弹「今日」面板
     if (!HZ.State.tutorialDone(state)) startTutorial();
     else if (state.progress.lastCheckinDate !== HZ.State.dayKey(clock())) HZ.HUD.setPanel('today');
+    notifyGlumOnce();
     // 后台标签页直接加载时不会再收到一次 hidden 事件，这里补记起点，回前台首帧按离线折算
     if (document.hidden) hiddenAt = Date.now();
 

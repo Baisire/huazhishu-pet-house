@@ -7,7 +7,7 @@ window.HZ = window.HZ || {};
 HZ.DEV = true;
 
 HZ.CONFIG = {
-  version: 'test-v007',
+  version: 'test-v008',
 
   // 虚拟分辨率：高度固定 360，宽度按屏幕比例算，保证铺满不变形
   virtual: { height: 360, minWidth: 460, maxWidth: 900 },
@@ -63,15 +63,26 @@ HZ.CONFIG = {
   // 离线段折算（2.1）
   offline: { factor: 0.8, capHours: 10 },
 
+  // 陪伴与留守（test-v008）：孤单值只在离线 tick 累积，互动缓解。
+  // 数值来源：docs/design/01-核心循环/陪伴与留守-测试版细化设计.md 第 2 节
+  companionship: {
+    lonelyPerHourOffline: 10,  // 每有效离线小时
+    glumThreshold: 60,         // 蔫阈值（lonely >= 60）
+    glumScorePenalty: 10,      // 蔫鼠探险状态分扣减
+    maxLonely: 100,            // 孤单值上限
+    hideoutRelief: 8           // 纸箱窝躲藏额外缓解（不算照料动作）
+  },
+
   // 照料动作（1.2）。值为 0 表示该动作只影响清洁，不涨单项上限。
+  // lonelyRelief：动作成功一次降低当前鼠的孤单值（失败/冷却不降）。
   actions: [
-    { id: 'feed', name: '喂食', stat: 'satiety', value: 25, cooldownSec: 600, dailyLimit: 12, exp: 5, mouseAct: 'eat' },
-    { id: 'drink', name: '喝水', stat: 'thirst', value: 30, cooldownSec: 480, dailyLimit: 12, exp: 3, mouseAct: 'drink' },
-    { id: 'bath', name: '洗澡', stat: 'clean', value: 40, cooldownSec: 1800, dailyLimit: 8, exp: 8, mouseAct: 'bath' },
-    { id: 'play', name: '玩耍', stat: 'happy', value: 20, cooldownSec: 300, dailyLimit: 12, exp: 6, mouseAct: 'jump' },
-    { id: 'tidy', name: '收拾', stat: 'clean', value: 12, cooldownSec: 180, dailyLimit: 10, exp: 2, mouseAct: 'happy' },
+    { id: 'feed', name: '喂食', stat: 'satiety', value: 25, cooldownSec: 600, dailyLimit: 12, exp: 5, mouseAct: 'eat', lonelyRelief: 6 },
+    { id: 'drink', name: '喝水', stat: 'thirst', value: 30, cooldownSec: 480, dailyLimit: 12, exp: 3, mouseAct: 'drink', lonelyRelief: 6 },
+    { id: 'bath', name: '洗澡', stat: 'clean', value: 40, cooldownSec: 1800, dailyLimit: 8, exp: 8, mouseAct: 'bath', lonelyRelief: 8 },
+    { id: 'play', name: '玩耍', stat: 'happy', value: 20, cooldownSec: 300, dailyLimit: 12, exp: 6, mouseAct: 'jump', lonelyRelief: 15 },
+    { id: 'tidy', name: '收拾', stat: 'clean', value: 12, cooldownSec: 180, dailyLimit: 10, exp: 2, mouseAct: 'happy', lonelyRelief: 8 },
     // 抚摸不在按钮栏里，点鼠鼠本体触发
-    { id: 'pet', name: '抚摸', stat: 'happy', value: 12, cooldownSec: 60, dailyLimit: 30, exp: 2, mouseAct: 'happy', hidden: true }
+    { id: 'pet', name: '抚摸', stat: 'happy', value: 12, cooldownSec: 60, dailyLimit: 30, exp: 2, mouseAct: 'happy', hidden: true, lonelyRelief: 12 }
   ],
 
   // 探险档位（1.3 / v004 双槽）。slots 表示该档位在哪个槽位可选：

@@ -1,14 +1,15 @@
 // 存档：版本号 + 主槽 + 备份槽
 // v2 新增 room（家具摆放/库存）；v3 把探险单槽升级为双槽并新增照片图鉴；
 // v4 新增 progress（引导/签到/日常任务）；v5 新增 work（玩家打工工时）；
-// v6 把单鼠数值升级为 mice[]，顶层 stats/level/exp/cooldowns 仅作运行时别名。
+// v6 把单鼠数值升级为 mice[]，顶层 stats/level/exp/cooldowns 仅作运行时别名；
+// v7 每只鼠新增隐藏孤单值 lonely（0–100）。
 // 迁移链保持幂等：任何一版脏档经过 migrate 都能得到合法结构。
 window.HZ = window.HZ || {};
 
 HZ.Save = (function () {
   const KEY = 'huazhishu.save';
   const BAK = 'huazhishu.save.bak';
-  const VERSION = 6;
+  const VERSION = 7;
   const DATE_RE = /^\d{4}-\d{1,2}-\d{1,2}$/;
   const TASK_METRICS = ['feed', 'bath', 'exp', 'place', 'ad'];
 
@@ -32,6 +33,11 @@ HZ.Save = (function () {
     return (HZ.CONFIG && HZ.CONFIG.level && HZ.CONFIG.level.maxLevel) || 30;
   }
 
+  function maxLonely() {
+    const v = HZ.CONFIG && HZ.CONFIG.companionship && HZ.CONFIG.companionship.maxLonely;
+    return (typeof v === 'number' && isFinite(v) && v > 0) ? v : 100;
+  }
+
   // 一只干净鼠：四项取 config.initial，冷却全 0，等级 1
   function emptyMouse(id, name, fur) {
     const stats = {};
@@ -49,7 +55,8 @@ HZ.Save = (function () {
       stats: stats,
       level: 1,
       exp: 0,
-      cooldowns: cooldowns
+      cooldowns: cooldowns,
+      lonely: 0
     };
   }
 
@@ -87,6 +94,13 @@ HZ.Save = (function () {
       const v = Number(srcCd[a.id]);
       m.cooldowns[a.id] = (isFinite(v) && v > 0) ? Math.floor(v) : 0;
     });
+
+    // v7 隐藏孤单值：非法/缺失/空串 → 0，其余夹紧 0–maxLonely
+    const rawLonely = raw.lonely;
+    const blankLonely = rawLonely === null || rawLonely === undefined ||
+      (typeof rawLonely === 'string' && rawLonely.trim() === '');
+    const lonely = blankLonely ? NaN : Number(rawLonely);
+    m.lonely = isFinite(lonely) ? Math.max(0, Math.min(maxLonely(), lonely)) : 0;
     return m;
   }
 
@@ -414,9 +428,20 @@ HZ.Save = (function () {
     return { shifts: shifts, updatedAt: updatedAt };
   }
 
+  // 备份槽只接收「可解析的对象档」：主槽是坏 JSON 时不能污染本来可用的备份
+  function usableSave(raw) {
+    if (typeof raw !== 'string' || !raw) return false;
+    try {
+      const d = JSON.parse(raw);
+      return !!d && typeof d === 'object' && !Array.isArray(d);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function write(state) {
     const prev = HZ.Platform.storage.get(KEY);
-    if (prev) HZ.Platform.storage.set(BAK, prev);
+    if (usableSave(prev)) HZ.Platform.storage.set(BAK, prev);
     state.v = VERSION;
     state.lastSaveAt = Date.now();
     HZ.Platform.storage.set(KEY, JSON.stringify(state));
@@ -441,7 +466,8 @@ HZ.Save = (function () {
 
   // 迁移链：v0/v1 → v2 补空 room；v2 → v3 旧单槽按种类归入短/长槽、补 photos；
   // v3 → v4 补空 progress（引导/签到/任务）；v4 → v5 补满 3 点工时的 work；
-  // v5 → v6 顶层单鼠数值搬进 mice[0]（id m_1），在途槽/结算补 mouseId。
+  // v5 → v6 顶层单鼠数值搬进 mice[0]（id m_1），在途槽/结算补 mouseId；
+  // v6 → v7 所有既有鼠补 lonely=0。
   // 旧数值全部保留。末尾统一做幂等归一，即使版本号已经是最新也保证结构合法。
   function migrate(data) {
     if (!data || typeof data !== 'object') return null;
@@ -498,6 +524,15 @@ HZ.Save = (function () {
       delete data.exp;
       delete data.cooldowns;
       data.v = 6;
+    }
+    if (data.v < 7) {
+      // v7：既有鼠一律从 0 孤单开始（v6 档不可能有该字段；手改值交给下方归一夹紧）
+      if (Array.isArray(data.mice)) {
+        data.mice.forEach(function (m) {
+          if (m && typeof m === 'object' && !Array.isArray(m)) m.lonely = 0;
+        });
+      }
+      data.v = 7;
     }
 
     // 先归一 mice / active，再归一 expedition，槽位 mouseId 才能回落到真实存在的鼠

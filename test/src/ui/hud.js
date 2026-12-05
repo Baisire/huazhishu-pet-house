@@ -554,10 +554,12 @@ HZ.HUD = (function () {
     const active = HZ.State.activeMouse(state);
     let titleLine = 'Lv.' + state.level + ' ' + HZ.State.title(state);
     if (active && active.name) titleLine += ' · ' + active.name;
+    if (active && HZ.State.isGlum(state, active)) titleLine += ' · 蔫';
     font(ctx, 9, true);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'left';
-    ctx.fillText(titleLine, r.x + 8, r.y + 32);
+    // 长称号/蔫标记在 142 宽面板内压缩到可用宽度，避免越出面板
+    ctx.fillText(titleLine, r.x + 8, r.y + 32, r.w - 16);
 
     // 经验条
     const need = HZ.State.expNeeded(state.level);

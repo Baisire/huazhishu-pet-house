@@ -14,6 +14,26 @@ HZ.State = (function () {
     return Math.max(0, Math.min(max, v));
   }
 
+  // ---------------- 陪伴与留守（test-v008） ----------------
+
+  function companionshipCfg() {
+    return C.companionship || {
+      lonelyPerHourOffline: 10, glumThreshold: 60, glumScorePenalty: 10, maxLonely: 100
+    };
+  }
+
+  function maxLonely() {
+    const v = companionshipCfg().maxLonely;
+    return (typeof v === 'number' && isFinite(v) && v > 0) ? v : 100;
+  }
+
+  // 脏值/缺失一律按 0 读，避免 NaN 扩散到存档与状态分
+  function lonelyOf(m) {
+    if (!m) return 0;
+    const v = Number(m.lonely);
+    return isFinite(v) ? clamp(v, maxLonely()) : 0;
+  }
+
   // ---------------- 多鼠（v6）：mice[] 是唯一真源 ----------------
 
   // 轻量兜底：数组存在且非空就直接用，避免每帧读取都重建对象
@@ -74,6 +94,24 @@ HZ.State = (function () {
     const exp = state && state.expedition;
     const slots = (exp && Array.isArray(exp.slots)) ? exp.slots : [];
     return slots.some(function (s) { return !!s && s.mouseId === id; });
+  }
+
+  // 蔫：孤单值达到阈值；默认看当前鼠
+  function isGlum(state, mouse) {
+    const m = mouse || activeMouse(state);
+    if (!m) return false;
+    return lonelyOf(m) >= companionshipCfg().glumThreshold;
+  }
+
+  // 缓解孤单：返回实际降低的数值（已夹紧，不会低于 0）
+  function relieveLonely(state, amount, mouse) {
+    const m = mouse || activeMouse(state);
+    const n = Number(amount);
+    if (!m || !isFinite(n) || n <= 0) return 0;
+    const before = lonelyOf(m);
+    const after = clamp(before - n, maxLonely());
+    m.lonely = after;
+    return before - after;
   }
 
   // 派遣对象：active 在家就用 active；否则第一只在家的鼠；都出门返回 null
@@ -436,7 +474,21 @@ HZ.State = (function () {
       hours = Math.min(hours, C.offline.capHours) * C.offline.factor;
     }
     state.lastTickAt = now;
-    if (hours <= 0) return;
+    if (!isFinite(hours) || hours <= 0) return;
+
+    // v7 陪伴：只统计「离线 + 恰好一只在家」的情况。
+    // 两只都在家（有同伴）或全部出门都不累积；在线 tick 也不累积。
+    if (offline) {
+      const home = ensureMice(state).filter(function (m) {
+        return !mouseAway(state, m.id);
+      });
+      if (home.length === 1) {
+        const rate = Number(companionshipCfg().lonelyPerHourOffline);
+        const gain = hours * (isFinite(rate) ? rate : 0);
+        const m = home[0];
+        m.lonely = Math.min(maxLonely(), lonelyOf(m) + gain);
+      }
+    }
 
     ensureMice(state).forEach(function (m) {
       // 其余三项中低于 30 的数量，决定这只鼠心情的额外衰减
@@ -452,7 +504,7 @@ HZ.State = (function () {
     });
   }
 
-  // 状态分：四项加权平均，0–100；默认当前鼠
+  // 状态分：四项加权平均，0–100；默认当前鼠。蔫鼠再扣固定分（下限 0）
   function statusScore(state, mouse) {
     const m = mouse || activeMouse(state);
     if (!m) return 0;
@@ -460,7 +512,11 @@ HZ.State = (function () {
     C.stats.forEach(function (def) {
       sum += (m.stats[def.id] / def.max) * def.weight * 100;
     });
-    return sum;
+    if (isGlum(state, m)) {
+      const penalty = Number(companionshipCfg().glumScorePenalty);
+      sum -= isFinite(penalty) ? penalty : 0;
+    }
+    return Math.max(0, sum);
   }
 
   // 任一数值低于 10 进入"蔫"状态；默认当前鼠
@@ -521,6 +577,9 @@ HZ.State = (function () {
 
     // v005 日常任务：喂食 / 洗澡在动作成功时计数
     if (def.id === 'feed' || def.id === 'bath') bumpTask(state, def.id, 1);
+
+    // v7 陪伴：成功照料缓解当前鼠孤单（失败在函数开头已返回）
+    if (def.lonelyRelief) relieveLonely(state, def.lonelyRelief, m);
 
     const leveled = addExp(state, def.exp, m);
     return { ok: true, def: def, leveled: leveled };
@@ -1016,6 +1075,8 @@ HZ.State = (function () {
     // 离线结算：0.8 系数、最多 10 小时（工时按真实时间恢复，不受系数影响）
     tick(state, Date.now(), true);
     rollDay(state, Date.now());
+    // 立即落一次盘：lastTickAt 已被 tick 推进，防止连续读档/切后台用同一旧锚点重复累积
+    HZ.Save.write(state);
     return state;
   }
 
@@ -1029,6 +1090,8 @@ HZ.State = (function () {
     mouseAway: mouseAway,
     dispatchMouse: dispatchMouse,
     maxLevel: maxLevel,
+    isGlum: isGlum,
+    relieveLonely: relieveLonely,
     tick: tick,
     statusScore: statusScore,
     isTired: isTired,
