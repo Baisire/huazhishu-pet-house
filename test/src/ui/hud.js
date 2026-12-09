@@ -1723,7 +1723,7 @@ HZ.HUD = (function () {
     const iw = img ? (img.naturalWidth || img.width || 1) : 1;
     const depth = (mouse.y - 188) / (320 - 188);
     const t = Math.max(0, Math.min(1, depth));
-    const h = 96 * (0.92 + t * 0.14);
+    const h = 54 * (0.92 + t * 0.14);
     const w = Math.round(h * iw / ih);
     return { x: Math.round(mouse.x - w / 2), y: Math.round(mouse.y - h), w: w, h: Math.round(h + 6) };
   }

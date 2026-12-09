@@ -138,7 +138,7 @@ window.HZ = window.HZ || {};
     const ih = img ? (img.naturalHeight || img.height || 1) : 1;
     const iw = img ? (img.naturalWidth || img.width || 1) : 1;
     const depth = Math.max(0, Math.min(1, (v.y - 188) / (320 - 188)));
-    const h = 96 * (0.92 + depth * 0.14);
+    const h = 54 * (0.92 + depth * 0.14);
     const tagY = Math.max(4, Math.round(v.y - h - 11));
 
     ctx.save();
@@ -185,12 +185,12 @@ window.HZ = window.HZ || {};
       ctx.strokeStyle = 'rgba(59,36,22,0.62)';
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.ellipse(av.x, av.y - 1, 29, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(av.x, av.y - 1, 16, 5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = 'rgba(255,214,102,0.95)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(av.x, av.y - 1, 29, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(av.x, av.y - 1, 16, 5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -310,9 +310,9 @@ window.HZ = window.HZ || {};
 
   function feedback(actionId) {
     const cx = mouse.x;
-    const cy = mouse.y - 70;
+    const cy = mouse.y - 40;
     if (actionId === 'bath') HZ.Effects.spawnBubbles(cx, cy, 10);
-    else if (actionId === 'tidy') HZ.Effects.spawnDust(cx + 30, mouse.y - 10, 8);
+    else if (actionId === 'tidy') HZ.Effects.spawnDust(cx + 17, mouse.y - 6, 8);
     else if (actionId === 'pet') HZ.Effects.spawnHearts(cx, cy, 6);
     else HZ.Effects.spawnStars(cx, cy, '#ffd54f', 7);
   }
@@ -333,11 +333,11 @@ window.HZ = window.HZ || {};
     const act = MOUSE_ACT[id] || MOUSE_ACT.pet;
     HZ.Mouse.act(mouse, act.state, act.ms);
     feedback(id);
-    HZ.Effects.floatText(mouse.x, mouse.y - 80, res.def.name + ' +' + res.def.value, '#f7e9cf');
+    HZ.Effects.floatText(mouse.x, mouse.y - 45, res.def.name + ' +' + res.def.value, '#f7e9cf');
 
     if (res.leveled > 0) {
       HZ.Effects.toast('升级！Lv.' + state.level + ' ' + HZ.State.title(state));
-      HZ.Effects.spawnStars(mouse.x, mouse.y - 90, '#ffd54f', 12);
+      HZ.Effects.spawnStars(mouse.x, mouse.y - 51, '#ffd54f', 12);
     }
     maybeAdvanceTutorial(id);
     save();

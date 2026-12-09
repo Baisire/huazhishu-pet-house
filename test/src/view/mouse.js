@@ -3,7 +3,7 @@
 window.HZ = window.HZ || {};
 
 HZ.Mouse = (function () {
-  const H = 96;          // 显示高度（640×360 坐标）
+  const H = 54;          // 显示高度（640×360 坐标）
   const SPEED = 78;      // 像素/秒
   const GROUND = {
     yMin: 188,
@@ -163,7 +163,7 @@ HZ.Mouse = (function () {
     ctx.globalAlpha = 0.28;
     ctx.fillStyle = '#4a2d15';
     ctx.beginPath();
-    ctx.ellipse(m.x, m.y - 2, w * 0.34, 5 + depth * 2, 0, 0, Math.PI * 2);
+    ctx.ellipse(m.x, m.y - 2, w * 0.34, 3 + depth * 1, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 

@@ -16,11 +16,11 @@ HZ.Scene = (function () {
 
   // 物件摆放表：baseY 决定前后深度，standX/standY 是鼠鼠互动站位
   const PLACEMENTS = [
-    { id: 'wheel',   asset: 'wheel',   h: 150, cx: 92,  baseY: 250, standX: 168, standY: 264, label: '跑轮' },
-    { id: 'bowl',    asset: 'bowl',    h: 40,  cx: 205, baseY: 272, standX: 168, standY: 282, label: '食盆' },
-    { id: 'bottle',  asset: 'bottle',  h: 104, cx: 300, baseY: 252, standX: 262, standY: 266, label: '水瓶' },
-    { id: 'hideout', asset: 'hideout', h: 148, cx: 500, baseY: 294, standX: 440, standY: 306, label: '纸箱窝' },
-    { id: 'balls',   asset: 'balls',   h: 54,  cx: 582, baseY: 282, standX: 550, standY: 294, label: '玩具球' }
+    { id: 'wheel',   asset: 'wheel',   h: 84,  cx: 92,  baseY: 250, standX: 168, standY: 264, label: '跑轮' },
+    { id: 'bowl',    asset: 'bowl',    h: 23,  cx: 205, baseY: 272, standX: 168, standY: 282, label: '食盆' },
+    { id: 'bottle',  asset: 'bottle',  h: 59,  cx: 300, baseY: 252, standX: 262, standY: 266, label: '水瓶' },
+    { id: 'hideout', asset: 'hideout', h: 83,  cx: 500, baseY: 294, standX: 440, standY: 306, label: '纸箱窝' },
+    { id: 'balls',   asset: 'balls',   h: 30,  cx: 582, baseY: 282, standX: 540, standY: 294, label: '玩具球' }
   ];
 
   let objects = [];
