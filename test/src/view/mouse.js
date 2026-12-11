@@ -4,6 +4,7 @@ window.HZ = window.HZ || {};
 
 HZ.Mouse = (function () {
   const H = 54;          // 显示高度（640×360 坐标）
+  const HIT_PAD = 6;     // 命中区在完整轮廓矩形外扩的逻辑像素
   const SPEED = 78;      // 像素/秒
   const GROUND = {
     yMin: 188,
@@ -130,6 +131,28 @@ HZ.Mouse = (function () {
     }
   }
 
+  // 绘制轮廓矩形：与 draw 共用同一套尺寸公式，确保视觉与命中同源
+  function visualRect(m) {
+    const img = HZ.Assets.get('mouse');
+    const ih = img ? (img.naturalHeight || img.height || 1) : 1;
+    const iw = img ? (img.naturalWidth || img.width || 1) : 1;
+    const depth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
+    const h = H * (0.92 + depth * 0.14);
+    const w = Math.round(h * iw / ih);
+    return { x: m.x - w / 2, y: m.y - h, w: w, h: h };
+  }
+
+  // 命中矩形：完整轮廓四边各外扩 HIT_PAD；底部到 m.y+HIT_PAD，顶部覆盖 pet bob -4
+  function hitRect(m) {
+    const v = visualRect(m);
+    return {
+      x: v.x - HIT_PAD,
+      y: v.y - HIT_PAD,
+      w: v.w + HIT_PAD * 2,
+      h: v.h + HIT_PAD * 2
+    };
+  }
+
   function draw(ctx, m, now) {
     if (m.away) return;
 
@@ -137,11 +160,10 @@ HZ.Mouse = (function () {
     const img = HZ.Assets.get('mouse');
     if (!img) return;
 
-    const ih = img.naturalHeight || img.height || 1;
-    const iw = img.naturalWidth || img.width || 1;
     const depth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
-    const h = H * (0.92 + depth * 0.14);
-    const w = Math.round(h * iw / ih);
+    const rect = visualRect(m);
+    const h = rect.h;
+    const w = rect.w;
 
     let bob = 0;
     if (m.state === 'walk') {
@@ -177,10 +199,8 @@ HZ.Mouse = (function () {
   function hitTest(m, x, y) {
     const img = HZ.Assets.get('mouse');
     if (!img) return false;
-    const depth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
-    const h = H * (0.92 + depth * 0.14);
-    const w = Math.round(h * (img.naturalWidth || img.width || 1) / (img.naturalHeight || img.height || 1));
-    return x > m.x - w / 2 && x < m.x + w / 2 && y > m.y - h && y < m.y + 6;
+    const r = hitRect(m);
+    return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
 
   return {
@@ -191,6 +211,9 @@ HZ.Mouse = (function () {
     act: act,
     isRunning: isRunning,
     canWalk: canWalk,
-    hitTest: hitTest
+    hitTest: hitTest,
+    visualRect: visualRect,
+    hitRect: hitRect,
+    HIT_PAD: HIT_PAD
   };
 })();

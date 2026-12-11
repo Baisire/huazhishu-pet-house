@@ -111,16 +111,27 @@ window.HZ = window.HZ || {};
     mouse = views[s.activeMouseId] || (firstId ? views[firstId] : null) || null;
   }
 
-  // 叠在一起时取 y 更大（更靠前）的那只；away 的鼠不参与
+  // 本体优先：先用可见轮廓矩形选（含边界），叠在一起取 y 更大（更靠前）的；
+  // 若没有可见本体包含点，再用外扩命中框兜底，按 y 更大、再按 |x-v.x| 更近。away 的鼠不参与。
   function hitMouseAt(x, y) {
-    let best = null;
+    let body = null;
+    let padded = null;
     state.mice.forEach(function (m) {
       const v = views[m.id];
       if (!v || v.away) return;
+      const r = HZ.Mouse.visualRect(v);
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+        // 同 y 时保留先遍历到的（默认 m_1），避免边界点被后遍历的鼠抢走
+        if (!body || v.y > body.view.y) body = { mouse: m, view: v };
+      }
       if (!HZ.Mouse.hitTest(v, x, y)) return;
-      if (!best || v.y >= best.view.y) best = { mouse: m, view: v };
+      const dx = Math.abs(x - v.x);
+      if (!padded || v.y > padded.view.y || (v.y === padded.view.y && dx < padded.dx)) {
+        padded = { mouse: m, view: v, dx: dx };
+      }
     });
-    return best;
+    if (body) return body;
+    return padded ? { mouse: padded.mouse, view: padded.view } : null;
   }
 
   function anyMouseHome() {

@@ -1715,17 +1715,11 @@ HZ.HUD = (function () {
     { title: '布置小屋', text: '点「商店」，买一件喜欢的家具放起来', panelText: '挑一件家具买下，就能开始布置啦', target: 'panel:shop' }
   ];
 
-  // 与 Mouse.hitTest 使用同一套尺寸公式，保证高亮框和真实命中一致
+  // 直接复用 Mouse.hitRect：高亮框与真实命中区同源，不再维护第二套尺寸公式
   function mouseRect(mouse) {
     if (!mouse) return null;
-    const img = HZ.Assets.get('mouse');
-    const ih = img ? (img.naturalHeight || img.height || 1) : 1;
-    const iw = img ? (img.naturalWidth || img.width || 1) : 1;
-    const depth = (mouse.y - 188) / (320 - 188);
-    const t = Math.max(0, Math.min(1, depth));
-    const h = 54 * (0.92 + t * 0.14);
-    const w = Math.round(h * iw / ih);
-    return { x: Math.round(mouse.x - w / 2), y: Math.round(mouse.y - h), w: w, h: Math.round(h + 6) };
+    const r = HZ.Mouse.hitRect(mouse);
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
   }
 
   function findButton(L, kind, key) {
