@@ -125,9 +125,11 @@ HZ.Scene = (function () {
   }
 
   // 鼠鼠和物件按落地点排序，走到物体后面时会被正确遮挡
-  // 家具：地面件与固定物件同层参与 y 排序；贴墙件（挂画/秋千）画在鼠鼠之后
+  // 家具：地面件与固定物件同层参与 y 排序；贴墙件（挂画）画在鼠鼠之后
+  // 秋千（f_206）按当前座面 y 排序，坐上秋千的 active 鼠才能排在秋千之后看见。
   // skipUid：正在被拖动的已摆件跳过绘制，避免本体和幽灵件双份显示
-  function drawWorld(ctx, state, now, mouse, skipUid) {
+  // swingFx：{ uid, angle }，只给正在骑乘/上下的那架秋千传摆角（A2）
+  function drawWorld(ctx, state, now, mouse, skipUid, swingFx) {
     const drawables = objects.map(function (o) {
       return {
         footY: o.baseY,
@@ -146,9 +148,16 @@ HZ.Scene = (function () {
       if (def.wall) {
         wallItems.push(p);
       } else {
+        const fx = swingFx && swingFx.uid === p.uid ? swingFx : null;
+        const swing = HZ.Furniture.isSwing(p.itemId);
+        const footY = swing
+          ? HZ.Furniture.swingSeat(p, fx ? fx.angle : 0).y - 0.01
+          : p.y;
         drawables.push({
-          footY: p.y,
-          draw: function () { HZ.Furniture.draw(ctx, p.itemId, p.x, p.y); }
+          footY: footY,
+          draw: function () {
+            HZ.Furniture.draw(ctx, p.itemId, p.x, p.y, fx ? { swingAngle: fx.angle } : null);
+          }
         });
       }
     });

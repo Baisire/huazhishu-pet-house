@@ -194,8 +194,10 @@ HZ.CONFIG = {
         draw: { fill: '#bd8a4c', dark: '#5a3a24' }
       },
       {
-        id: 'f_206', name: '吊秋千', price: 400, tier: 'small', wall: true,
-        w: 60, h: 56,
+        // A2：落地式秋千架（代码占位形态）。hit 为互动入口热区，由视图层解释
+        id: 'f_206', name: '吊秋千', price: 400, tier: 'small', wall: false,
+        w: 64, h: 94,
+        hit: { x: 0.03, y: 0, w: 0.94, h: 1 },
         draw: { beam: '#8d6231', rope: '#c9a36b', board: '#bd8a4c', dark: '#5a3a24' }
       },
       {

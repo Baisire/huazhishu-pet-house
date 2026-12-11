@@ -28,6 +28,47 @@ HZ.Furniture = (function () {
     return { x: x - d.w / 2, y: y - d.h, w: d.w, h: d.h };
   }
 
+  // ---------------- 秋千几何（A2） ----------------
+  // 与摆放点 p（底边中心）绑定，单位是 640×360 逻辑坐标；与绘制/命中/骑乘共用。
+  const SWING = {
+    pivotUp: 87,       // 摆轴高度：顶梁底边，p.y - 87
+    ropeLen: 77,       // 摆轴到静止座板上沿的距离（静止座面 = p.y - 10）
+    maxDeg: 14,        // 摆幅上限 ±14°
+    period: 2.8,       // 摆荡周期（秒）
+    boardW: 46,        // 座板宽
+    boardH: 7,         // 座板高
+    beamH: 7,          // 顶梁高
+    approachDrop: 18,  // 座前点在静止座面下方 18px
+    groundYMax: 320    // 与 mouse.js GROUND.yMax 一致，座前点不越过
+  };
+  const SWING_ID = 'f_206';
+
+  function isSwing(itemId) {
+    return itemId === SWING_ID;
+  }
+
+  // 实时座面（座板上沿中心）：seatX 水平位移，seatY 抬升后仍保持水平座板
+  function swingSeat(placed, angle) {
+    const a = (typeof angle === 'number' && isFinite(angle)) ? angle : 0;
+    const pivotY = placed.y - SWING.pivotUp;
+    return {
+      x: placed.x + Math.sin(a) * SWING.ropeLen,
+      y: pivotY + Math.cos(a) * SWING.ropeLen
+    };
+  }
+
+  // 座前点：上座前站的位置，也是下座落点
+  function swingApproach(placed) {
+    const seat = swingSeat(placed, 0);
+    return { x: placed.x, y: Math.min(SWING.groundYMax, seat.y + SWING.approachDrop) };
+  }
+
+  // 摆角：t 秒的 sin 摆，t=0 静止；返回弧度
+  function swingAngle(tSec) {
+    const t = (typeof tSec === 'number' && isFinite(tSec)) ? tSec : 0;
+    return Math.sin(t * Math.PI * 2 / SWING.period) * (SWING.maxDeg * Math.PI / 180);
+  }
+
   function intersect(a, b) {
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
@@ -75,7 +116,33 @@ HZ.Furniture = (function () {
     return { ok: true };
   }
 
-  // 命中已摆放家具：从前到后（y 大在前）
+  // 旧档迁移辅助：给非法摆放的秋千找第一个合法位（纯查询，不改 state）。
+  // 已合法返回 null；非法则按 y 候选与 x 距原点的 8px 步长扫描，找不到也返回 null。
+  function findSwingSpot(state, placed) {
+    if (!placed || !isSwing(placed.itemId)) return null;
+    if (validate(state, placed.itemId, placed.x, placed.y, { ignoreUid: placed.uid }).ok) return null;
+
+    const d = def(placed.itemId);
+    const b = bounds();
+    const minX = Math.round(b.x.min + d.w / 2);
+    const maxX = Math.round(b.x.max - d.w / 2);
+    const ys = [placed.y, 198, 220, 240, 258];
+    for (let yi = 0; yi < ys.length; yi++) {
+      const y = ys[yi];
+      for (let dist = 0; dist <= 320; dist += 8) {
+        const offsets = dist === 0 ? [0] : [dist, -dist];
+        for (let oi = 0; oi < offsets.length; oi++) {
+          const x = Math.round(placed.x + offsets[oi]);
+          if (x < minX || x > maxX) continue;
+          if (validate(state, placed.itemId, x, y, { ignoreUid: placed.uid }).ok) return { x: x, y: y };
+        }
+      }
+    }
+    return null;
+  }
+
+  // 命中已摆放家具：从前到后（y 大在前）。
+  // 带 hit（如秋千）的家具只认专用热区；其余家具保持整图 AABB + 3px 容差。
   function hitPlaced(state, x, y) {
     const room = state.room;
     if (!room || !Array.isArray(room.placed)) return null;
@@ -89,6 +156,14 @@ HZ.Furniture = (function () {
       const d = def(p.itemId);
       if (!d) continue;
       const b = boxOf(d, p.x, p.y);
+      if (d.hit) {
+        const hx = b.x + d.hit.x * d.w;
+        const hy = b.y + d.hit.y * d.h;
+        const hw = d.hit.w * d.w;
+        const hh = d.hit.h * d.h;
+        if (x >= hx && x <= hx + hw && y >= hy && y <= hy + hh) return p;
+        continue;
+      }
       if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) return p;
     }
     return null;
@@ -229,28 +304,43 @@ HZ.Furniture = (function () {
         strokeBox(ctx, bx + rail - 1, ry, w - rail * 2 + 2, 6, d.draw.fill);
       }
     },
-    f_206: function (ctx, d, x, y) {
+    f_206: function (ctx, d, x, y, opts) {
       const w = d.w, h = d.h, bx = x - w / 2, by = y - h;
+      const angle = (opts && typeof opts.swingAngle === 'number' && isFinite(opts.swingAngle))
+        ? opts.swingAngle : 0;
+      const pivotY = y - SWING.pivotUp;          // 顶梁底边 = 摆轴
+      const seat = swingSeat({ x: x, y: y }, angle);
+      const boardX = seat.x - SWING.boardW / 2;
+      const boardY = seat.y;                     // 座板上沿，鼠脚底贴合这里
+
+      // 两侧立柱（落在木屑地面）
+      strokeBox(ctx, bx + 2, pivotY, 4, y - pivotY, d.draw.beam);
+      strokeBox(ctx, bx + w - 6, pivotY, 4, y - pivotY, d.draw.beam);
       // 顶梁
-      strokeBox(ctx, bx, by, w, 7, d.draw.beam);
-      // 两根绳
-      ctx.fillStyle = d.draw.rope;
-      const boardW = Math.round(w * 0.72);
-      const boardX = x - boardW / 2;
-      const boardY = y - 12;
-      ctx.fillRect(bx + 8, by + 7, 2, boardY - by - 7);
-      ctx.fillRect(bx + w - 10, by + 7, 2, boardY - by - 7);
-      // 坐板
-      roundRectPath(ctx, boardX, boardY, boardW, 9, 3);
+      strokeBox(ctx, bx, by, w, SWING.beamH, d.draw.beam);
+
+      // 两根绳：顶梁固定点 → 座板两端
+      ctx.strokeStyle = d.draw.rope;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - SWING.boardW / 2, pivotY);
+      ctx.lineTo(boardX, boardY);
+      ctx.moveTo(x + SWING.boardW / 2, pivotY);
+      ctx.lineTo(boardX + SWING.boardW, boardY);
+      ctx.stroke();
+
+      // 座板（始终保持水平）
+      roundRectPath(ctx, boardX, boardY, SWING.boardW, SWING.boardH, 2);
       ctx.fillStyle = d.draw.board;
       ctx.fill();
       ctx.strokeStyle = OUTLINE;
       ctx.lineWidth = 2;
       ctx.stroke();
+
       // 绳结
       ctx.fillStyle = d.draw.beam;
-      ctx.fillRect(bx + 6, by + 5, 6, 4);
-      ctx.fillRect(bx + w - 12, by + 5, 6, 4);
+      ctx.fillRect(x - SWING.boardW / 2 - 3, pivotY - 3, 6, 4);
+      ctx.fillRect(x + SWING.boardW / 2 - 3, pivotY - 3, 6, 4);
     },
     f_207: function (ctx, d, x, y) {
       const w = d.w, h = d.h;
@@ -317,19 +407,19 @@ HZ.Furniture = (function () {
     }
   };
 
-  function drawItem(ctx, itemId, x, y) {
+  function drawItem(ctx, itemId, x, y, opts) {
     const d = def(itemId);
     if (!d) return;
     const fn = DRAWERS[itemId];
     if (fn) {
-      fn(ctx, d, x, y);
+      fn(ctx, d, x, y, opts);
     } else {
       // 兜底：色块
       strokeBox(ctx, x - d.w / 2, y - d.h, d.w, d.h, '#c9a36b');
     }
   }
 
-  // 场景内正式绘制（含接触阴影）
+  // 场景内正式绘制（含接触阴影）。opts.swingAngle 只对秋千生效（A2）
   function draw(ctx, itemId, x, y, opts) {
     const d = def(itemId);
     if (!d) return;
@@ -342,7 +432,7 @@ HZ.Furniture = (function () {
       ctx.fill();
       ctx.restore();
     }
-    drawItem(ctx, itemId, x, y);
+    drawItem(ctx, itemId, x, y, opts);
   }
 
   // 商店列表缩略图：把原生尺寸缩放塞进 maxW×maxH
@@ -389,6 +479,12 @@ HZ.Furniture = (function () {
     hitPlaced: hitPlaced,
     draw: draw,
     drawPreview: drawPreview,
-    drawGhost: drawGhost
+    drawGhost: drawGhost,
+    // 秋千（A2）：绘制/命中/骑乘共用的几何接口
+    isSwing: isSwing,
+    swingSeat: swingSeat,
+    swingApproach: swingApproach,
+    swingAngle: swingAngle,
+    findSwingSpot: findSwingSpot
   };
 })();

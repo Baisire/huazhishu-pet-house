@@ -23,6 +23,7 @@ window.HZ = window.HZ || {};
   let lastSave = 0;
   let drag = null;          // 已激活的拖拽（幽灵件跟随）
   let dragCandidate = null; // 按下但还没移动够：商店条目用来区分「点买」与「拖出」
+  let swing = null;         // 秋千骑乘运行时状态（A2，不落档）
   let reopenTimer = null;   // 落定后延迟重开商店的定时器（让 +5 特效播完）
   let hiddenAt = 0;         // 切后台的墙钟时间，回前台按离线规则折算
 
@@ -318,6 +319,8 @@ window.HZ = window.HZ || {};
   }
 
   function doCare(id) {
+    // 骑秋千时点照料按钮/抚摸：先结束秋千，避免摆荡状态与动作计时互相覆盖
+    if (swing) endSwing(true);
     if (mouse.away) {
       HZ.Effects.toast(anyMouseHome() ? '它出门了，点另一只鼠切换' : '鼠鼠都出门了');
       return false;
@@ -354,6 +357,7 @@ window.HZ = window.HZ || {};
   };
 
   function touchObject(o) {
+    if (swing) endSwing(true);
     if (mouse.away) {
       HZ.Effects.toast(anyMouseHome() ? '它出门了，点另一只鼠切换' : '鼠鼠都出门了');
       return;
@@ -396,6 +400,8 @@ window.HZ = window.HZ || {};
       return;
     }
     HZ.HUD.setPanel(null);
+    // 被派出的鼠若还挂着秋千状态，先结束（面板路径通常已结束，这里兜底）
+    if (swing && swing.ownerId === res.mouseId) endSwing(true);
     // 只隐藏被派出的那只，不自动切 active
     const v = views[res.mouseId];
     if (v) v.away = true;
@@ -547,6 +553,8 @@ window.HZ = window.HZ || {};
     drag = dragCandidate;
     dragCandidate = null;
     drag.active = true;
+    // 把正在骑的秋千拖走：先结束骑乘，否则鼠会悬在旧座面位置
+    if (swing && drag.source === 'placed' && drag.uid === swing.uid) endSwing(true);
     // 锁定指针：触屏切后台/滑出画布时也能收到 up/cancel，避免 stale drag
     try {
       if (canvas.setPointerCapture && drag.pointerId !== undefined) {
@@ -592,7 +600,11 @@ window.HZ = window.HZ || {};
     clearShopReopen();
     reopenTimer = setTimeout(function () {
       reopenTimer = null;
-      if (HZ.HUD.getPanel() === null) HZ.HUD.setPanel('shop');
+      if (HZ.HUD.getPanel() === null) {
+        // 自动弹商店面板同样要遵守「面板前结束秋千」不变量
+        if (swing) endSwing(true);
+        HZ.HUD.setPanel('shop');
+      }
     }, 1200);
   }
 
@@ -670,6 +682,207 @@ window.HZ = window.HZ || {};
     ctx.restore();
   }
 
+  // ---------------- 秋千互动（A2） ----------------
+  // 状态只在运行时：approach（走到座前）→ mount（280ms）→ ride（自动摆荡）
+  // → dismount（240ms）→ idle。骑乘中点秋千或可行走空地触发下座；面板/照料/切鼠/离家/读档/重置立即结束。
+  const SWING_MOUNT_MS = 280;
+  const SWING_DISMOUNT_MS = 240;
+
+  function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  function placedByUid(uid) {
+    const room = state && state.room;
+    const list = (room && Array.isArray(room.placed)) ? room.placed : [];
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].uid === uid) return list[i];
+    }
+    return null;
+  }
+
+  // 旧档秋千被 save 夹到地面后可能与跑轮/水瓶重叠：只重排非法 f_206，合法件不动。
+  // 幂等：重排后再次调用不会再改。返回是否发生移动。
+  function relocateLegacySwings(s) {
+    const room = s && s.room;
+    const list = (room && Array.isArray(room.placed)) ? room.placed : [];
+    let moved = false;
+    list.forEach(function (p) {
+      if (!p || !HZ.Furniture.isSwing(p.itemId)) return;
+      const spot = HZ.Furniture.findSwingSpot(s, p);
+      if (spot && (spot.x !== p.x || spot.y !== p.y)) {
+        p.x = spot.x;
+        p.y = spot.y;
+        moved = true;
+      }
+    });
+    return moved;
+  }
+
+  // 座面驱动：鼠脚底 = 当前摆角下的座板上沿
+  function snapToSeat() {
+    if (!swing) return false;
+    const placed = placedByUid(swing.uid);
+    if (!placed) { endSwing(true); return false; }
+    const seat = HZ.Furniture.swingSeat(placed, swing.angle);
+    const actor = swing.actor;
+    actor.x = seat.x;
+    actor.y = seat.y;
+    actor.targetX = seat.x;
+    actor.targetY = seat.y;
+    return true;
+  }
+
+  function beginMount() {
+    if (!swing || swing.phase !== 'approach') return;
+    const placed = placedByUid(swing.uid);
+    if (!placed) { endSwing(true); return; }
+    const seat = HZ.Furniture.swingSeat(placed, 0);
+    const actor = swing.actor;
+    swing.phase = 'mount';
+    swing.t = 0;
+    swing.angle = 0;
+    swing.fromX = actor.x;
+    swing.fromY = actor.y;
+    swing.toX = seat.x;
+    swing.toY = seat.y;
+    actor.onArrive = null;
+    actor.state = 'swing';
+    actor.actT = 0;
+    actor.targetX = actor.x;
+    actor.targetY = actor.y;
+  }
+
+  function startSwing(placed) {
+    if (!placed || !HZ.Furniture.isSwing(placed.itemId)) return;
+    if (swing) {
+      // 再点同一架秋千：骑乘中下座；上/下座途中忽略，避免打断动画
+      if (swing.uid === placed.uid && swing.phase === 'ride') requestDismount(null);
+      return;
+    }
+    if (!mouse || mouse.away) {
+      HZ.Effects.toast(anyMouseHome() ? '它出门了，点另一只鼠切换' : '鼠鼠都出门了');
+      return;
+    }
+    const seat = HZ.Furniture.swingSeat(placed, 0);
+    const spot = HZ.Furniture.swingApproach(placed);
+    if (!HZ.Mouse.canWalk(seat.x, seat.y) || !HZ.Mouse.canWalk(spot.x, spot.y)) {
+      HZ.Effects.toast('这边够不到秋千');
+      return;
+    }
+    const ownerId = state.activeMouseId;
+    const actor = mouse;
+    // 清掉正在播的动作与旧 onArrive：actT 会压住走路，残留回调会让秋千卡在 approach
+    HZ.Mouse.act(actor, 'idle', 0);
+    swing = {
+      uid: placed.uid, itemId: placed.itemId, actor: actor, ownerId: ownerId,
+      phase: 'approach', t: 0, rideT: 0, angle: 0,
+      fromX: 0, fromY: 0, toX: 0, toY: 0, fromAngle: 0, pendingWalk: null
+    };
+    HZ.Mouse.walkTo(actor, spot.x, spot.y, function () {
+      if (!swing || swing.phase !== 'approach') return;
+      if (state.activeMouseId !== ownerId || mouse !== actor) return;
+      beginMount();
+    });
+  }
+
+  function requestDismount(walkTarget) {
+    if (!swing || swing.phase !== 'ride') return;
+    const placed = placedByUid(swing.uid);
+    const spot = placed ? HZ.Furniture.swingApproach(placed) : null;
+    const actor = swing.actor;
+    if (!spot || !HZ.Mouse.canWalk(spot.x, spot.y)) {
+      swing = null;
+      HZ.Mouse.act(actor, 'idle', 0);
+      if (walkTarget) HZ.Mouse.walkTo(actor, walkTarget.x, walkTarget.y);
+      return;
+    }
+    swing.phase = 'dismount';
+    swing.t = 0;
+    swing.fromX = actor.x;
+    swing.fromY = actor.y;
+    swing.fromAngle = swing.angle;
+    swing.toX = spot.x;
+    swing.toY = spot.y;
+    swing.pendingWalk = (walkTarget && HZ.Mouse.canWalk(walkTarget.x, walkTarget.y))
+      ? { x: walkTarget.x, y: walkTarget.y }
+      : null;
+  }
+
+  // 强制结束：面板/照料/切鼠/离家/读档/重置/把秋千拖走时调用。
+  // approach 阶段只取消走路；已上座则立即落回座前点（面板会遮住场景）。
+  function endSwing(immediate) {
+    if (!swing) return;
+    const s = swing;
+    swing = null;
+    const actor = s.actor;
+    if (!actor) return;
+    HZ.Mouse.act(actor, 'idle', 0);
+    if (!immediate || s.phase === 'approach') return;
+    const placed = placedByUid(s.uid);
+    let spot = placed ? HZ.Furniture.swingApproach(placed) : null;
+    // 防御：家具在骑乘期间被外部清掉时没有座前点，至少落回当前 x 下方的可行走地面
+    if ((!spot || !HZ.Mouse.canWalk(spot.x, spot.y))) {
+      const fallbackY = Math.min(320, actor.y + 18);
+      if (HZ.Mouse.canWalk(actor.x, fallbackY)) spot = { x: actor.x, y: fallbackY };
+    }
+    if (spot && HZ.Mouse.canWalk(spot.x, spot.y)) {
+      actor.x = spot.x;
+      actor.y = spot.y;
+      actor.targetX = spot.x;
+      actor.targetY = spot.y;
+    }
+  }
+
+  function updateSwing(dt) {
+    if (!swing) return;
+    const actor = swing.actor;
+
+    if (swing.phase === 'approach') return;
+
+    if (swing.phase === 'mount' || swing.phase === 'dismount') {
+      const ms = swing.phase === 'mount' ? SWING_MOUNT_MS : SWING_DISMOUNT_MS;
+      swing.t += dt * 1000;
+      const k = Math.min(1, swing.t / ms);
+      const e = easeOutCubic(k);
+      actor.x = swing.fromX + (swing.toX - swing.fromX) * e;
+      actor.y = swing.fromY + (swing.toY - swing.fromY) * e;
+      actor.targetX = actor.x;
+      actor.targetY = actor.y;
+
+      if (swing.phase === 'mount') {
+        swing.angle = 0;
+        if (k >= 1) {
+          swing.phase = 'ride';
+          swing.rideT = 0;
+          swing.angle = HZ.Furniture.swingAngle(0);
+          snapToSeat();
+        }
+        return;
+      }
+
+      // dismount：鼠落到座前点，秋千同时回正
+      swing.angle = swing.fromAngle * (1 - e);
+      if (k >= 1) {
+        const target = swing.pendingWalk;
+        swing = null;
+        actor.state = 'idle';
+        actor.actT = 0;
+        actor.targetX = actor.x;
+        actor.targetY = actor.y;
+        if (target) HZ.Mouse.walkTo(actor, target.x, target.y);
+      }
+      return;
+    }
+
+    // ride：位置完全由摆角驱动，不走 walkTo
+    swing.rideT += dt;
+    swing.angle = HZ.Furniture.swingAngle(swing.rideT);
+    // 家具在骑乘中被外部清掉时 snapToSeat 会结束秋千，不能再用旧 actor 标 swing
+    if (!snapToSeat()) return;
+    actor.state = 'swing';
+  }
+
   // ---------------- 意图分发 ----------------
   function handleIntent(intent) {
     if (!intent) return;
@@ -700,6 +913,8 @@ window.HZ = window.HZ || {};
           // 引导第 3 步必须看到 10 分钟档：残留图鉴页会挖空落空
           if (guideOpen) HZ.HUD.setExpTab('dispatch');
         }
+        // 打开任意面板前结束秋千，避免面板动作与摆荡状态互相覆盖
+        if (swing) endSwing(true);
         HZ.HUD.setPanel(intent.name);
         break;
       case 'closePanel':
@@ -831,7 +1046,10 @@ window.HZ = window.HZ || {};
         HZ.Effects.toast('已存档');
         break;
       case 'load':
+        if (swing) endSwing(true);
         state = HZ.State.loadOrCreate();
+        // 旧档夹到地面的秋千可能与固定物件重叠：读档后先就地重排（后续 save() 落盘）
+        relocateLegacySwings(state);
         // 读档/重置后把 lastTickAt 对齐到游戏时钟，避免 DEV 加速积累的偏移被下一帧当成离线间隔
         state.lastTickAt = clock();
         // 按存档里的 mice 重建/复用视图，删掉上一局多余的第二只
@@ -846,6 +1064,7 @@ window.HZ = window.HZ || {};
         if (!notifyGlumOnce()) HZ.Effects.toast('已读档');
         break;
       case 'doReset':
+        if (swing) endSwing(true);
         HZ.Save.clear();
         HZ.State.clearWorkRound();
         state = HZ.State.create();
@@ -949,11 +1168,34 @@ window.HZ = window.HZ || {};
       return;
     }
 
+    // 0a) 秋千局部优先：只有「f_206 专用热区 + active 鼠身命中框」重叠时才接管。
+    //     骑乘中点鼠身 = 下座；下座后站在座前点再点座板 = 重新上座。
+    //     其余重叠情况不拦截，保持点鼠=抚摸、家具按下=拖动。
+    if (mouse && !mouse.away) {
+      const swingHit = HZ.Furniture.hitPlaced(state, p.x, p.y);
+      if (swingHit && HZ.Furniture.isSwing(swingHit.itemId) && HZ.Mouse.hitTest(mouse, p.x, p.y)) {
+        if (swing && swing.phase === 'ride') {
+          requestDismount(null);
+          return;
+        }
+        if (!swing) {
+          const spot = HZ.Furniture.swingApproach(swingHit);
+          // 刚下座时鼠正踩在座前点，座板被自己的命中框盖住；±1px 容许落点取整误差
+          if (Math.abs(mouse.x - spot.x) <= 1 && Math.abs(mouse.y - spot.y) <= 1) {
+            startSwing(swingHit);
+            return;
+          }
+        }
+      }
+    }
+
     // 0) 先判鼠鼠（多鼠：叠在一起取更靠前的那只）。点非 active 鼠=切换并抚摸，
     //    点 active 鼠=抚摸；鼠的命中优先于固定物件/空地。
     const mouseHit = hitMouseAt(p.x, p.y);
     if (mouseHit) {
       if (mouseHit.mouse.id !== state.activeMouseId) {
+        // 切 active 前结束秋千，避免旧骑乘引用继续驱动新 active
+        if (swing) endSwing(true);
         HZ.State.selectMouse(state, mouseHit.mouse.id);
         mouse = views[mouseHit.mouse.id];
         save();
@@ -976,7 +1218,11 @@ window.HZ = window.HZ || {};
       return;
     }
 
-    // 3) 点空地：active 在家才走过去
+    // 3) 点空地：骑秋千时先下座，落定后再走过去；其余情况直接走
+    if (!mouse.away && swing) {
+      if (HZ.Mouse.canWalk(p.x, p.y)) requestDismount({ x: p.x, y: p.y });
+      return;
+    }
     if (!mouse.away && mouse.state !== 'walk' && HZ.Mouse.canWalk(p.x, p.y)) {
       HZ.Mouse.walkTo(mouse, p.x, p.y);
     }
@@ -1008,7 +1254,13 @@ window.HZ = window.HZ || {};
     if (dragCandidate && !dragCandidate.active) {
       const cand = dragCandidate;
       dragCandidate = null;
-      if (cand.source === 'shop') tapShopItem(cand.itemId);
+      if (cand.source === 'shop') {
+        tapShopItem(cand.itemId);
+      } else if (cand.source === 'placed' && HZ.Furniture.isSwing(cand.itemId)) {
+        // 按下后没移动 = 点击秋千：进入上秋千/下秋千
+        const placed = placedByUid(cand.uid);
+        if (placed) startSwing(placed);
+      }
       return;
     }
     if (drag) finishDrag(p);
@@ -1057,6 +1309,9 @@ window.HZ = window.HZ || {};
       HZ.Effects.toast('打工结算 · +' + workDone.total + ' 瓜子');
     }
 
+    // 秋千状态机：座面位置/摆角在本帧先算好，再由 Mouse.update 跳过非 walk/idle 状态
+    updateSwing(dt);
+
     // 每只鼠各跑各的状态机（away 的鼠在 Mouse.update 内直接返回）
     Object.keys(views).forEach(function (id) {
       HZ.Mouse.update(views[id], dt, now);
@@ -1065,7 +1320,9 @@ window.HZ = window.HZ || {};
 
     bctx.clearRect(0, 0, VW, VH);
     HZ.Scene.drawBg(bctx);
-    HZ.Scene.drawWorld(bctx, state, now, mouse, drag && drag.source === 'placed' ? drag.uid : null);
+    const swingFx = swing ? { uid: swing.uid, angle: swing.angle } : null;
+    HZ.Scene.drawWorld(bctx, state, now, mouse,
+      drag && drag.source === 'placed' ? drag.uid : null, swingFx);
     // drawWorld 仍只画 active；其他在家的鼠、名牌、active 高亮圈在 fence/light 之前补画
     drawExtraMice(bctx, now);
     HZ.Effects.draw(bctx);
@@ -1101,6 +1358,8 @@ window.HZ = window.HZ || {};
     resize();
     HZ.Scene.init();
     state = HZ.State.loadOrCreate();
+    // 旧档夹地面的秋千可能压到固定物件：启动时就地重排，幂等且只动非法 f_206
+    if (relocateLegacySwings(state)) save();
     views = {};
     syncViews(state);
     // 新档首进：先引导；老玩家每日首次进入：自动弹「今日」面板
