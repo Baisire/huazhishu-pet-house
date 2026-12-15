@@ -15,12 +15,18 @@ HZ.Scene = (function () {
   };
 
   // 物件摆放表：baseY 决定前后深度，standX/standY 是鼠鼠互动站位
+  // hit（A4）：独立于图片可视框的热区 spec，见 view/hit.js
   const PLACEMENTS = [
-    { id: 'wheel',   asset: 'wheel',   h: 84,  cx: 92,  baseY: 250, standX: 168, standY: 264, label: '跑轮' },
-    { id: 'bowl',    asset: 'bowl',    h: 23,  cx: 205, baseY: 272, standX: 168, standY: 282, label: '食盆' },
-    { id: 'bottle',  asset: 'bottle',  h: 59,  cx: 300, baseY: 252, standX: 262, standY: 266, label: '水瓶' },
-    { id: 'hideout', asset: 'hideout', h: 83,  cx: 500, baseY: 294, standX: 440, standY: 306, label: '纸箱窝' },
-    { id: 'balls',   asset: 'balls',   h: 30,  cx: 582, baseY: 282, standX: 540, standY: 294, label: '玩具球' }
+    { id: 'wheel',   asset: 'wheel',   h: 84,  cx: 92,  baseY: 250, standX: 168, standY: 264, label: '跑轮',
+      hit: { shape: 'ellipse', x: 0.04, y: 0.02, w: 0.92, h: 0.94 } },
+    { id: 'bowl',    asset: 'bowl',    h: 23,  cx: 205, baseY: 272, standX: 168, standY: 282, label: '食盆',
+      hit: { shape: 'ellipse', x: 0.05, y: 0.05, w: 0.90, h: 0.90, minW: 44, minH: 44 } },
+    { id: 'bottle',  asset: 'bottle',  h: 59,  cx: 300, baseY: 252, standX: 262, standY: 266, label: '水瓶',
+      hit: { shape: 'rect', x: 0.18, y: 0.02, w: 0.64, h: 0.96, minW: 44, minH: 44 } },
+    { id: 'hideout', asset: 'hideout', h: 83,  cx: 500, baseY: 294, standX: 440, standY: 306, label: '纸箱窝',
+      hit: { shape: 'rect', x: 0.05, y: 0.02, w: 0.90, h: 0.96 } },
+    { id: 'balls',   asset: 'balls',   h: 30,  cx: 582, baseY: 282, standX: 540, standY: 294, label: '玩具球',
+      hit: { shape: 'rect', x: 0.04, y: 0.02, w: 0.92, h: 0.96, minW: 44, minH: 44 } }
   ];
 
   let objects = [];
@@ -70,17 +76,20 @@ HZ.Scene = (function () {
       const iw = img.naturalWidth || img.width || 1;
       const ih = img.naturalHeight || img.height || 1;
       const w = Math.round(p.h * iw / ih);
+      const x = Math.round(p.cx - w / 2);
+      const y = Math.round(p.baseY - p.h);
       return {
         id: p.id,
         asset: p.asset,
         label: p.label,
-        x: Math.round(p.cx - w / 2),
-        y: Math.round(p.baseY - p.h),
+        x: x,
+        y: y,
         w: w,
         h: p.h,
         baseY: p.baseY,
         standX: p.standX,
-        standY: p.standY
+        standY: p.standY,
+        hitShape: HZ.Hit.build({ x: x, y: y, w: w, h: p.h }, p.hit)
       };
     });
   }
@@ -129,12 +138,17 @@ HZ.Scene = (function () {
   // 秋千（f_206）按当前座面 y 排序，坐上秋千的 active 鼠才能排在秋千之后看见。
   // skipUid：正在被拖动的已摆件跳过绘制，避免本体和幽灵件双份显示
   // swingFx：{ uid, angle }，只给正在骑乘/上下的那架秋千传摆角（A2）
-  function drawWorld(ctx, state, now, mouse, skipUid, swingFx) {
-    const drawables = objects.map(function (o) {
-      return {
-        footY: o.baseY,
-        draw: function () { drawObject(ctx, state, now, o); }
-      };
+  // extraMice（A5）：可选数组，按 state.mice 顺序传入所有鼠视图（含 active）；
+  //   缺省 [mouse] 兼容旧调用。null/away 过滤，同一 view 只画一次；同 footY 用显式序号兜底。
+  function drawWorld(ctx, state, now, mouse, skipUid, swingFx, extraMice) {
+    const drawables = [];
+    let seq = 0;
+    function add(footY, draw) {
+      drawables.push({ footY: footY, seq: seq++, draw: draw });
+    }
+
+    objects.forEach(function (o) {
+      add(o.baseY, function () { drawObject(ctx, state, now, o); });
     });
 
     const room = state.room;
@@ -153,20 +167,25 @@ HZ.Scene = (function () {
         const footY = swing
           ? HZ.Furniture.swingSeat(p, fx ? fx.angle : 0).y - 0.01
           : p.y;
-        drawables.push({
-          footY: footY,
-          draw: function () {
-            HZ.Furniture.draw(ctx, p.itemId, p.x, p.y, fx ? { swingAngle: fx.angle } : null);
-          }
+        add(footY, function () {
+          HZ.Furniture.draw(ctx, p.itemId, p.x, p.y, fx ? { swingAngle: fx.angle } : null);
         });
       }
     });
 
-    drawables.push({
-      footY: mouse.y,
-      draw: function () { HZ.Mouse.draw(ctx, mouse, now); }
+    const mice = Array.isArray(extraMice) ? extraMice.slice() : [mouse];
+    if (mouse && mice.indexOf(mouse) < 0) mice.push(mouse);
+    const seen = [];
+    mice.forEach(function (v) {
+      if (!v || typeof v !== 'object' || v.away) return;
+      if (seen.indexOf(v) >= 0) return;
+      seen.push(v);
+      add(v.y, function () { HZ.Mouse.draw(ctx, v, now); });
     });
-    drawables.sort(function (a, b) { return a.footY - b.footY; });
+
+    drawables.sort(function (a, b) {
+      return (a.footY - b.footY) || (a.seq - b.seq);
+    });
     drawables.forEach(function (item) { item.draw(); });
 
     // 贴墙层：在鼠鼠与地面物件之后
@@ -179,12 +198,13 @@ HZ.Scene = (function () {
     return objects.find(function (o) { return o.id === id; }) || null;
   }
 
-  // 命中检测：从后往前，优先命中上层物件
+  // 命中检测：从后往前，优先命中上层物件；用 init 构建的 hitShape（A4）
   function hitObject(x, y) {
     const sorted = objects.slice().sort(function (a, b) { return b.baseY - a.baseY; });
     for (let i = 0; i < sorted.length; i++) {
       const o = sorted[i];
-      if (x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h) return o;
+      const hit = o.hitShape || { shape: 'rect', x: o.x, y: o.y, w: o.w, h: o.h };
+      if (HZ.Hit.contains(hit, x, y)) return o;
     }
     return null;
   }

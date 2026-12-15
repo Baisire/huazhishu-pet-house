@@ -142,7 +142,7 @@ HZ.Furniture = (function () {
   }
 
   // 命中已摆放家具：从前到后（y 大在前）。
-  // 带 hit（如秋千）的家具只认专用热区；其余家具保持整图 AABB + 3px 容差。
+  // 带 hit（A4）的家具用 HZ.Hit 热区（形状/最小尺寸）；没有 hit 的兜底保持整图 AABB + 3px 容差。
   function hitPlaced(state, x, y) {
     const room = state.room;
     if (!room || !Array.isArray(room.placed)) return null;
@@ -157,11 +157,8 @@ HZ.Furniture = (function () {
       if (!d) continue;
       const b = boxOf(d, p.x, p.y);
       if (d.hit) {
-        const hx = b.x + d.hit.x * d.w;
-        const hy = b.y + d.hit.y * d.h;
-        const hw = d.hit.w * d.w;
-        const hh = d.hit.h * d.h;
-        if (x >= hx && x <= hx + hw && y >= hy && y <= hy + hh) return p;
+        const hit = HZ.Hit.build(b, d.hit);
+        if (HZ.Hit.contains(hit, x, y)) return p;
         continue;
       }
       if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) return p;

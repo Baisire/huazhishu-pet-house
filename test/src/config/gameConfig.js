@@ -169,32 +169,38 @@ HZ.CONFIG = {
     },
     furniture: [
       {
+        // A4：hit 为独立热区 spec（归一化相对图框），由视图层 HZ.Hit 解释
         id: 'f_201', name: '小坐垫', price: 200, tier: 'small', wall: false,
         w: 54, h: 22,
+        hit: { shape: 'rect', x: 0.04, y: 0.08, w: 0.92, h: 0.84 },
         draw: { fill: '#c96b4a', light: '#e0876a', dark: '#5a3a24' }
       },
       {
         id: 'f_202', name: '小盆栽', price: 250, tier: 'small', wall: false,
         w: 34, h: 56,
+        hit: { shape: 'ellipse', x: 0.10, y: 0.02, w: 0.80, h: 0.96 },
         draw: { leaf: '#7f9a54', leafLight: '#9cbb6a', pot: '#b06a44', dark: '#5a3a24' }
       },
       {
         id: 'f_203', name: '挂画', price: 300, tier: 'small', wall: true,
         w: 56, h: 42,
+        hit: { shape: 'rect', x: 0.04, y: 0.04, w: 0.92, h: 0.92 },
         draw: { frame: '#8d6231', frameLight: '#bd8a4c', paper: '#f3e3c0', motif: '#7fbfe0', dark: '#5a3a24' }
       },
       {
         id: 'f_204', name: '条纹毛毯', price: 300, tier: 'small', wall: false,
         w: 72, h: 24,
+        hit: { shape: 'rect', x: 0.03, y: 0.07, w: 0.94, h: 0.86 },
         draw: { a: '#c96b4a', b: '#f0c273', dark: '#5a3a24' }
       },
       {
         id: 'f_205', name: '小木梯', price: 350, tier: 'small', wall: false,
         w: 44, h: 64,
+        hit: { shape: 'rect', x: 0.08, y: 0.03, w: 0.84, h: 0.94 },
         draw: { fill: '#bd8a4c', dark: '#5a3a24' }
       },
       {
-        // A2：落地式秋千架（代码占位形态）。hit 为互动入口热区，由视图层解释
+        // A2：落地式秋千架（代码占位形态）。hit 为互动入口热区，由视图层解释；数值保持 A2 不变
         id: 'f_206', name: '吊秋千', price: 400, tier: 'small', wall: false,
         w: 64, h: 94,
         hit: { x: 0.03, y: 0, w: 0.94, h: 1 },
@@ -203,11 +209,13 @@ HZ.CONFIG = {
       {
         id: 'f_207', name: '草编球窝', price: 450, tier: 'small', wall: false,
         w: 58, h: 34,
+        hit: { shape: 'ellipse', x: 0.04, y: 0.03, w: 0.92, h: 0.94 },
         draw: { straw: '#d8a04b', strawDark: '#a9762c', ball: '#8cc45f', dark: '#5a3a24' }
       },
       {
         id: 'f_208', name: '小书架', price: 500, tier: 'small', wall: false,
         w: 50, h: 66,
+        hit: { shape: 'rect', x: 0.04, y: 0.03, w: 0.92, h: 0.94 },
         draw: { fill: '#8d6231', grid: '#5a3a24', bookA: '#c96b4a', bookB: '#7fbfe0', bookC: '#f0c273', dark: '#5a3a24' }
       }
     ]

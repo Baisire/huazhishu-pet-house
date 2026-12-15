@@ -181,32 +181,29 @@ window.HZ = window.HZ || {};
     ctx.restore();
   }
 
-  // drawWorld 只画 active（不改 view/scene）；其余在家的鼠在这里补画。
-  // 绘制顺序：其他鼠 → active 脚下高亮圈 → 所有在家的名牌。
-  function drawExtraMice(ctx, now) {
-    state.mice.forEach(function (m) {
-      if (m.id === state.activeMouseId) return;
-      const v = views[m.id];
-      if (v && !v.away) HZ.Mouse.draw(ctx, v, now);
-    });
-
+  // active 脚下高亮圈（A5 标记层）：在 drawWorld 之后、Effects/Fence/Light 之前绘制；
+  // 属于地面标记，允许被前景栅栏压住。
+  function drawActiveMarker(ctx) {
     const av = views[state.activeMouseId];
-    if (av && !av.away) {
-      ctx.save();
-      // 深色垫底 + 亮黄细线，木屑上也能看清（fence 之前绘制）
-      ctx.strokeStyle = 'rgba(59,36,22,0.62)';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.ellipse(av.x, av.y - 1, 16, 5, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,214,102,0.95)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(av.x, av.y - 1, 16, 5, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
+    if (!av || av.away) return;
+    ctx.save();
+    // 深色垫底 + 亮黄细线，木屑上也能看清
+    ctx.strokeStyle = 'rgba(59,36,22,0.62)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(av.x, av.y - 1, 16, 5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,214,102,0.95)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(av.x, av.y - 1, 16, 5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
+  // 所有在家鼠名牌（A5 标记层）：在 Fence/Light 之后、拖拽幽灵件/HUD 之前绘制，
+  // 确保名牌不被前景栅栏/光照遮挡。位置/颜色/蔫标记沿用 drawNameTag。
+  function drawMouseNames(ctx) {
     state.mice.forEach(function (m) {
       const v = views[m.id];
       if (!v || v.away) return;
@@ -1332,13 +1329,17 @@ window.HZ = window.HZ || {};
     bctx.clearRect(0, 0, VW, VH);
     HZ.Scene.drawBg(bctx);
     const swingFx = swing ? { uid: swing.uid, angle: swing.angle } : null;
+    // A5：按 state.mice 顺序传入所有鼠视图（含 active）；drawWorld 过滤 away/去重并按 footY 统一排序
+    const mouseViews = state.mice.map(function (m) { return views[m.id] || null; });
     HZ.Scene.drawWorld(bctx, state, now, mouse,
-      drag && drag.source === 'placed' ? drag.uid : null, swingFx);
-    // drawWorld 仍只画 active；其他在家的鼠、名牌、active 高亮圈在 fence/light 之前补画
-    drawExtraMice(bctx, now);
+      drag && drag.source === 'placed' ? drag.uid : null, swingFx, mouseViews);
+    // 绘制顺序：背景 → drawWorld(固定物件+地面家具+全部在家鼠) → active 高亮圈 →
+    // Effects → Fence → Light → 所有在家名牌 → 拖拽幽灵件 → HUD/收回区/Toast
+    drawActiveMarker(bctx);
     HZ.Effects.draw(bctx);
     HZ.Scene.drawFence(bctx);
     HZ.Scene.drawLight(bctx);
+    drawMouseNames(bctx);
 
     // 拖拽幽灵件画在世界之上、HUD 之下
     if (drag) HZ.Furniture.drawGhost(bctx, drag.itemId, drag.x, drag.y, drag.valid);
