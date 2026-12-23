@@ -14,7 +14,31 @@ HZ.Assets = (function () {
     bowlEmpty: 'bowl-empty.png',
     hideout: 'hideout.png',
     balls: 'balls.png',
-    mouse: 'mouse.png'
+    mouse: 'mouse.png',
+    rat_default_idle_0: 'rat_default_idle_00.png',
+    rat_default_idle_1: 'rat_default_idle_01.png',
+    rat_default_walk_0: 'rat_default_walk_00.png',
+    rat_default_walk_1: 'rat_default_walk_01.png',
+    rat_default_walk_2: 'rat_default_walk_02.png',
+    rat_default_walk_3: 'rat_default_walk_03.png',
+    rat_default_eat_0: 'rat_default_eat_00.png',
+    rat_default_eat_1: 'rat_default_eat_01.png',
+    rat_default_drink_0: 'rat_default_drink_00.png',
+    rat_default_drink_1: 'rat_default_drink_01.png',
+    rat_default_pet_0: 'rat_default_pet_00.png',
+    rat_default_pet_1: 'rat_default_pet_01.png',
+    rat_cream_idle_0: 'rat_cream_idle_00.png',
+    rat_cream_idle_1: 'rat_cream_idle_01.png',
+    rat_cream_walk_0: 'rat_cream_walk_00.png',
+    rat_cream_walk_1: 'rat_cream_walk_01.png',
+    rat_cream_walk_2: 'rat_cream_walk_02.png',
+    rat_cream_walk_3: 'rat_cream_walk_03.png',
+    rat_cream_eat_0: 'rat_cream_eat_00.png',
+    rat_cream_eat_1: 'rat_cream_eat_01.png',
+    rat_cream_drink_0: 'rat_cream_drink_00.png',
+    rat_cream_drink_1: 'rat_cream_drink_01.png',
+    rat_cream_pet_0: 'rat_cream_pet_00.png',
+    rat_cream_pet_1: 'rat_cream_pet_01.png'
   };
 
   const images = {};

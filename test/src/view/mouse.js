@@ -6,6 +6,16 @@ HZ.Mouse = (function () {
   const H = 54;          // 显示高度（640×360 坐标）
   const HIT_PAD = 6;     // 命中区在完整轮廓矩形外扩的逻辑像素
   const SPEED = 78;      // 像素/秒
+  // A7：帧动画表（12fps 基准 tick；hold = 每帧持帧 tick 数）
+  const ANIM_FPS = 12;
+  const ANIMS = {
+    idle:  { frames: 2, hold: 12 }, // 呼吸 2 秒循环
+    walk:  { frames: 4, hold: 1 },
+    eat:   { frames: 2, hold: 2 },
+    drink: { frames: 2, hold: 2 },
+    pet:   { frames: 2, hold: 2 }
+  };
+  const ANIM_ALIASES = { run: 'walk', jump: 'pet', happy: 'pet', bath: 'pet', tidy: 'pet' };
   const GROUND = {
     yMin: 188,
     yMax: 320,
@@ -17,7 +27,25 @@ HZ.Mouse = (function () {
 
   let running = false;
 
-  function create(y) {
+  function normFur(fur) {
+    return fur === 'cream' ? 'cream' : 'default';
+  }
+
+  function resolveAnim(state) {
+    const name = ANIM_ALIASES[state] || state;
+    const key = ANIMS[name] ? name : 'idle';
+    return { name: key, frames: ANIMS[key].frames, hold: ANIMS[key].hold };
+  }
+
+  function frameKey(m) {
+    const coat = normFur(m && m.fur);
+    const a = resolveAnim(m && m.state);
+    const tick = Math.floor(Math.max(0, (m && m.animT) || 0) * ANIM_FPS);
+    const idx = Math.floor(tick / a.hold) % a.frames;
+    return 'rat_' + coat + '_' + a.name + '_' + idx;
+  }
+
+  function create(y, fur) {
     return {
       x: 352,
       y: y,
@@ -30,6 +58,8 @@ HZ.Mouse = (function () {
       blinkAt: 0,
       blink: 0,
       away: false,
+      fur: normFur(fur),
+      animT: 0,
       onArrive: null
     };
   }
@@ -68,6 +98,7 @@ HZ.Mouse = (function () {
       if (m.onArrive) { const cb = m.onArrive; m.onArrive = null; cb(); }
       return;
     }
+    if (m.state !== 'walk') m.animT = 0;
     m.state = 'walk';
   }
 
@@ -79,6 +110,7 @@ HZ.Mouse = (function () {
     m.onArrive = null;
     m.state = state;
     m.actT = ms;
+    m.animT = 0;
     running = (state === 'run');
   }
 
@@ -88,6 +120,7 @@ HZ.Mouse = (function () {
 
   function update(m, dt, now) {
     if (m.away) return;
+    m.animT = (m.animT || 0) + dt;
 
     if (m.blink > 0) m.blink -= dt;
     else if (now > m.blinkAt) {
@@ -100,6 +133,7 @@ HZ.Mouse = (function () {
       if (m.actT <= 0) {
         m.actT = 0;
         m.state = 'idle';
+        m.animT = 0;
         running = false;
       }
       return;
@@ -113,6 +147,7 @@ HZ.Mouse = (function () {
         m.x = m.targetX;
         m.y = m.targetY;
         m.state = 'idle';
+        m.animT = 0;
         m.walkPhase = 0;
         if (m.onArrive) {
           const cb = m.onArrive;
@@ -156,29 +191,13 @@ HZ.Mouse = (function () {
   function draw(ctx, m, now) {
     if (m.away) return;
 
-    const t = now / 1000;
-    const img = HZ.Assets.get('mouse');
+    const img = HZ.Assets.get(frameKey(m)) || HZ.Assets.get('mouse');
     if (!img) return;
 
     const depth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
     const rect = visualRect(m);
     const h = rect.h;
     const w = rect.w;
-
-    let bob = 0;
-    if (m.state === 'walk') {
-      bob = -Math.abs(Math.sin(m.walkPhase)) * 2.5;
-    } else if (m.state === 'idle') {
-      bob = Math.sin(t * 1.8) * 1.2;
-    } else if (m.state === 'run') {
-      bob = -Math.abs(Math.sin(t * 14)) * 3;
-    } else if (m.state === 'eat') {
-      bob = Math.sin(t * 9) * 1.2;
-    } else if (m.state === 'drink') {
-      bob = Math.sin(t * 7) * 1;
-    } else if (m.state === 'pet') {
-      bob = -Math.abs(Math.sin(t * 6)) * 4;
-    }
 
     // 地面投影
     ctx.save();
@@ -190,7 +209,7 @@ HZ.Mouse = (function () {
     ctx.restore();
 
     ctx.save();
-    ctx.translate(m.x, m.y + bob);
+    ctx.translate(m.x, m.y);
     ctx.scale(m.facing, 1);
     ctx.drawImage(img, -w / 2, -h, w, h);
     ctx.restore();
@@ -214,6 +233,9 @@ HZ.Mouse = (function () {
     hitTest: hitTest,
     visualRect: visualRect,
     hitRect: hitRect,
+    frameKey: frameKey,
+    resolveAnim: resolveAnim,
+    ANIM_FPS: ANIM_FPS,
     HIT_PAD: HIT_PAD
   };
 })();

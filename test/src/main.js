@@ -95,7 +95,7 @@ window.HZ = window.HZ || {};
       seen[m.id] = true;
       let v = views[m.id];
       if (!v) {
-        v = HZ.Mouse.create(HZ.Scene.BANDS.groundLine);
+        v = HZ.Mouse.create(HZ.Scene.BANDS.groundLine, m.fur);
         if (door[m.id]) {
           // 领养后从门口走进来
           v.x = 40;
@@ -110,6 +110,7 @@ window.HZ = window.HZ || {};
         }
         views[m.id] = v;
       }
+      v.fur = (m.fur === 'cream') ? 'cream' : 'default';
       v.away = HZ.State.mouseAway(s, m.id);
     });
     Object.keys(views).forEach(function (id) {
