@@ -38,6 +38,14 @@ window.HZ = window.HZ || {};
     return Date.now() + timeOffset;
   }
 
+  function setFont(ctx, size, bold) {
+    if (HZ.HUD && typeof HZ.HUD.font === 'function') {
+      HZ.HUD.font(ctx, size, bold);
+      return;
+    }
+    ctx.font = (bold ? '700 ' : '400 ') + size + 'px "Alibaba PuHuiTi", "Microsoft YaHei", sans-serif';
+  }
+
   function resize() {
     const cssW = window.innerWidth;
     const cssH = window.innerHeight;
@@ -154,7 +162,7 @@ window.HZ = window.HZ || {};
     const tagY = Math.max(4, Math.round(v.y - h - 11));
 
     ctx.save();
-    ctx.font = 'bold 8px "Microsoft YaHei", sans-serif';
+    setFont(ctx, 8, true);
     const tw = ctx.measureText(label).width;
     const w = Math.round(tw + 18);
     const hh = 13;
@@ -680,11 +688,11 @@ window.HZ = window.HZ || {};
     ctx.fillRect(r.x, r.y, 2, r.h);
     ctx.fillRect(r.x + r.w - 2, r.y, 2, r.h);
     ctx.fillStyle = '#f7e9cf';
-    ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
+    setFont(ctx, 12, true);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('收回', r.x + r.w / 2, r.y + 14);
-    ctx.font = '8px "Microsoft YaHei", sans-serif';
+    setFont(ctx, 8, false);
     ctx.fillStyle = 'rgba(247,233,207,0.62)';
     ctx.fillText('松手放回库存', r.x + r.w / 2, r.y + 27);
     ctx.restore();
@@ -1403,8 +1411,17 @@ window.HZ = window.HZ || {};
     requestAnimationFrame(frame);
   }
 
+  function loadFonts(cb) {
+    if (!document.fonts || !document.fonts.load) { cb(); return; }
+    Promise.all([
+      document.fonts.load('16px "ZCOOL KuaiLe"'),
+      document.fonts.load('400 12px "Alibaba PuHuiTi"'),
+      document.fonts.load('700 12px "Alibaba PuHuiTi"')
+    ]).then(function () { cb(); }, function () { cb(); });
+  }
+
   function boot() {
-    HZ.Assets.load(start);
+    loadFonts(function () { HZ.Assets.load(start); });
   }
 
   if (document.readyState === 'loading') {

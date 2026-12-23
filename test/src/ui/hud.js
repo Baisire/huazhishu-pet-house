@@ -34,17 +34,43 @@ HZ.HUD = (function () {
     guideSlot = (slotKind === 'short' || slotKind === 'long') ? slotKind : null;
   }
 
-  function font(ctx, size, bold) {
-    ctx.font = (bold ? 'bold ' : '') + size + 'px "Microsoft YaHei", sans-serif';
+  const SIZE = { sm: 8, md: 12, lg: 16 };
+  const FONT_TITLE = '"ZCOOL KuaiLe", "Microsoft YaHei", sans-serif';
+  const FONT_BODY = '"Alibaba PuHuiTi", "Microsoft YaHei", sans-serif';
+
+  function typeSize(size) {
+    if (size <= 9) return SIZE.sm;
+    if (size <= 13) return SIZE.md;
+    return SIZE.lg;
   }
 
-  // 像素风方框：直角 + 2px 描边 + 硬投影，替代圆角半透明面板
+  function font(ctx, size, bold, role) {
+    const px = typeSize(size);
+    if (role === 'title') {
+      ctx.font = px + 'px ' + FONT_TITLE;
+    } else {
+      ctx.font = (bold ? '700 ' : '400 ') + px + 'px ' + FONT_BODY;
+    }
+  }
+
+  function icon(ctx, name, x, y, opts) {
+    if (HZ.Icons && HZ.Icons.draw) {
+      HZ.Icons.draw(ctx, name, x, y, opts);
+      return;
+    }
+    ctx.fillStyle = '#f2c14e';
+    ctx.fillRect(x + 2, y + 2, 8, 8);
+  }
+
+  // 像素风方框：直角 + 2px 深色硬描边 + 1px 内高光 + 2px 实色偏移阴影
   function pixelBox(ctx, x, y, w, h, opts) {
     opts = opts || {};
-    const fill = opts.fill || 'rgba(48,30,17,0.94)';
-    const border = opts.border || 'rgba(232,196,138,0.80)';
+    const fill = opts.fill || '#3a2416';
+    const border = opts.border || '#2a1c12';
+    const inner = opts.inner || '#8d6231';
+    const shadow = opts.shadow || '#1b1108';
 
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
+    ctx.fillStyle = shadow;
     ctx.fillRect(x + 2, y + 2, w, h);
 
     ctx.fillStyle = fill;
@@ -55,10 +81,46 @@ HZ.HUD = (function () {
     ctx.fillRect(x, y + h - 2, w, 2);
     ctx.fillRect(x, y, 2, h);
     ctx.fillRect(x + w - 2, y, 2, h);
+
+    ctx.fillStyle = inner;
+    ctx.fillRect(x + 2, y + 2, w - 4, 1);
+    ctx.fillRect(x + 2, y + 2, 1, h - 4);
   }
 
   function panelBox(ctx, x, y, w, h) {
     pixelBox(ctx, x, y, w, h);
+  }
+
+  function drawCloseButton(ctx, c) {
+    pixelBox(ctx, c.x, c.y, c.w, c.h, {
+      fill: '#4c301f',
+      border: '#2a1c12',
+      inner: '#c89b6a'
+    });
+    icon(ctx, 'close', c.x + 3, c.y + 3);
+  }
+
+  function panelHeader(ctx, m, title, meta, metaIcon) {
+    font(ctx, 16, false, 'title');
+    ctx.fillStyle = P.text;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, m.x + 14, m.y + 17);
+
+    if (meta) {
+      font(ctx, 8, false);
+      ctx.fillStyle = P.textDim;
+      ctx.textAlign = 'right';
+      const right = m.x + m.w - 32;
+      if (metaIcon) {
+        const tw = ctx.measureText(meta).width;
+        icon(ctx, metaIcon, Math.round(right - tw - 14), m.y + 11);
+      }
+      ctx.fillText(meta, right, m.y + 17);
+    }
+
+    ctx.fillStyle = '#8d6231';
+    ctx.fillRect(m.x + 10, m.y + 28, m.w - 20, 1);
   }
 
   function layout(vw, vh) {
@@ -88,10 +150,11 @@ HZ.HUD = (function () {
       x: startX + (count - 1) * (btnW + gap), y: btnY, w: btnW, h: btnH
     });
 
+    const devY = vh - btnH - 6 - 16;
     const dev = [
-      { kind: 'save', label: '存档', x: 8, y: 78, w: 36, h: 14 },
-      { kind: 'load', label: '读档', x: 48, y: 78, w: 36, h: 14 },
-      { kind: 'panel', name: 'reset', label: '重置', x: 88, y: 78, w: 36, h: 14 }
+      { kind: 'save', label: '存档', x: 8, y: devY, w: 36, h: 14 },
+      { kind: 'load', label: '读档', x: 48, y: devY, w: 36, h: 14 },
+      { kind: 'panel', name: 'reset', label: '重置', x: 88, y: devY, w: 36, h: 14 }
     ];
 
     return {
@@ -107,14 +170,13 @@ HZ.HUD = (function () {
     };
   }
 
-  // 打工面板：顶部让开瓜子栏（y >= 66），底部让开操作按钮栏；
-  // 宽度覆盖右上角「今日」入口，避免面板边缘漏出一条残影
+  // 打工面板：顶部居中，底边 182 < 188，不遮鼠鼠与秋千
   function workModalRect(vw, vh) {
-    const w = Math.min(480, vw - 24);
-    const h = 244;
+    const w = Math.min(300, vw - 24);
+    const h = 176;
     return {
-      x: Math.round((vw - w) / 2),
-      y: Math.max(66, Math.round((vh - h) / 2)),
+      x: vw >= 640 ? 180 : Math.round((vw - w) / 2),
+      y: 6,
       w: w,
       h: h
     };
@@ -126,10 +188,10 @@ HZ.HUD = (function () {
       return workModalRect(vw, vh);
     }
     if (panel === 'shop') {
-      // 商店：贴底横条，从底部上滑
+      // 商店：顶部横条，从顶部滑入；底边 184 < 188，不遮鼠鼠与秋千
       w = vw - 16;
-      h = 196;
-      return { x: 8, y: vh - h, w: w, h: h };
+      h = 184;
+      return { x: 8, y: 0, w: w, h: h };
     }
     if (panel === 'expedition') { w = Math.min(520, vw - 24); h = 246; }
     else if (panel === 'result') { w = 320; h = 186; }
@@ -142,16 +204,16 @@ HZ.HUD = (function () {
   function shopSlideOffset(m) {
     const t = Math.min(1, (Date.now() - panelAt) / 220);
     const ease = 1 - Math.pow(1 - t, 3);
-    return Math.round((1 - ease) * m.h);
+    return -Math.round((1 - ease) * m.h);
   }
 
   // 商店条目网格（4 列 × 2 行，正好容纳首批 8 件）；yOff 用于入场动画
   function shopItems(vw, vh, yOff) {
     const m = modalRect(vw, vh);
     const list = C.economy.furniture;
-    const padX = 12, top = m.y + 30, gap = 8, cols = 4;
+    const padX = 12, top = m.y + 36, gap = 8, cols = 4;
     const cardW = Math.floor((m.w - padX * 2 - gap * (cols - 1)) / cols);
-    const cardH = 64;
+    const cardH = 56;
     const off = yOff || 0;
     return list.map(function (def, i) {
       return {
@@ -309,23 +371,23 @@ HZ.HUD = (function () {
   // 打工面板布局：关闭 / 唯一操作按钮 / 判定轨道。绘制与命中共用。
   function workLayout(vw, vh) {
     const m = workModalRect(vw, vh);
-    const bw = 140, bh = 28;
+    const bw = 140, bh = 30;
     return {
       m: m,
       close: { x: m.x + m.w - 24, y: m.y + 6, w: 18, h: 18 },
       action: {
         kind: 'workAction',
         x: m.x + Math.round((m.w - bw) / 2),
-        y: m.y + m.h - bh - 14,
+        y: m.y + m.h - bh - 8,
         w: bw, h: bh
       },
-      track: { x: m.x + 26, y: m.y + 96, w: m.w - 52, h: 24 }
+      track: { x: m.x + 24, y: m.y + 72, w: m.w - 48, h: 26 }
     };
   }
 
   function resultButtons(vw, vh) {
     const m = modalRect(vw, vh);
-    const w = 104, h = 26, gap = 12;
+    const w = 104, h = 28, gap = 12;
     const total = w * 2 + gap;
     const x = m.x + Math.round((m.w - total) / 2);
     const y = m.y + m.h - h - 12;
@@ -337,7 +399,7 @@ HZ.HUD = (function () {
 
   function resetButtons(vw, vh) {
     const m = modalRect(vw, vh);
-    const w = 96, h = 26, gap = 14;
+    const w = 96, h = 28, gap = 14;
     const total = w * 2 + gap;
     const x = m.x + Math.round((m.w - total) / 2);
     const y = m.y + m.h - h - 12;
@@ -509,24 +571,29 @@ HZ.HUD = (function () {
       const low = v < 25;
       const pulse = 0.45 + 0.35 * Math.sin(now / 260);
 
-      font(ctx, 9, false);
+      icon(ctx, def.id, s.x + 6, rowY - 1, {
+        palette: { a: def.color },
+        alpha: low ? 0.55 + pulse * 0.45 : 1
+      });
+
+      font(ctx, 8, false);
       ctx.fillStyle = low ? '#ffb3a7' : P.text;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(def.name, s.x + 8, rowY + 4);
+      ctx.fillText(def.name, s.x + 22, rowY + 5);
 
-      const bx = s.x + 40, bw = s.w - 50, bh = 7;
-      ctx.fillStyle = 'rgba(0,0,0,0.42)';
-      ctx.fillRect(bx, rowY, bw, bh);
+      const bx = s.x + 44, bw = s.w - 70, bh = 7;
+      ctx.fillStyle = '#24170e';
+      ctx.fillRect(bx, rowY + 1, bw, bh);
       ctx.fillStyle = def.color;
       ctx.globalAlpha = low ? pulse + 0.35 : 1;
-      ctx.fillRect(bx, rowY, Math.round(bw * v / def.max), bh);
+      ctx.fillRect(bx, rowY + 1, Math.round(bw * v / def.max), bh);
       ctx.globalAlpha = 1;
 
       font(ctx, 8, true);
       ctx.fillStyle = P.textDim;
       ctx.textAlign = 'right';
-      ctx.fillText(Math.round(v), s.x + s.w - 6, rowY + 4);
+      ctx.fillText(Math.round(v), s.x + s.w - 6, rowY + 5);
     });
   }
 
@@ -535,17 +602,14 @@ HZ.HUD = (function () {
     panelBox(ctx, r.x, r.y, r.w, r.h);
 
     // 瓜子
-    ctx.fillStyle = P.yellow;
-    ctx.beginPath();
-    ctx.ellipse(r.x + 14, r.y + 15, 6, 4.2, -0.3, 0, Math.PI * 2);
-    ctx.fill();
-    font(ctx, 11, true);
+    icon(ctx, 'seed', r.x + 8, r.y + 9);
+    font(ctx, 12, true);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(Math.round(state.seeds)), r.x + 24, r.y + 15);
 
-    font(ctx, 9, false);
+    font(ctx, 8, false);
     ctx.fillStyle = P.textDim;
     ctx.textAlign = 'right';
     ctx.fillText('瓜子', r.x + r.w - 8, r.y + 15);
@@ -555,7 +619,7 @@ HZ.HUD = (function () {
     let titleLine = 'Lv.' + state.level + ' ' + HZ.State.title(state);
     if (active && active.name) titleLine += ' · ' + active.name;
     if (active && HZ.State.isGlum(state, active)) titleLine += ' · 蔫';
-    font(ctx, 9, true);
+    font(ctx, 8, true);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'left';
     // 长称号/蔫标记在 142 宽面板内压缩到可用宽度，避免越出面板
@@ -564,7 +628,7 @@ HZ.HUD = (function () {
     // 经验条
     const need = HZ.State.expNeeded(state.level);
     const bw = r.w - 16;
-    ctx.fillStyle = 'rgba(0,0,0,0.40)';
+    ctx.fillStyle = '#24170e';
     ctx.fillRect(r.x + 8, r.y + 41, bw, 5);
     ctx.fillStyle = '#9ad6a0';
     ctx.fillRect(r.x + 8, r.y + 41, Math.round(bw * Math.min(1, state.exp / need)), 5);
@@ -572,12 +636,13 @@ HZ.HUD = (function () {
 
   function buttonBase(ctx, b, ready, lowPulse) {
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: ready ? 'rgba(64,42,24,0.96)' : 'rgba(36,23,13,0.94)',
-      border: ready ? 'rgba(240,206,152,0.90)' : 'rgba(138,108,78,0.55)'
+      fill: ready ? '#4c301f' : '#2b1c11',
+      border: '#2a1c12',
+      inner: ready ? '#c89b6a' : '#5a3a24'
     });
 
     // 顶部高光：像素按钮的斜面感
-    ctx.fillStyle = ready ? 'rgba(255,236,200,0.16)' : 'rgba(255,236,200,0.05)';
+    ctx.fillStyle = ready ? '#6b4529' : '#3a2416';
     ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, 2);
 
     if (lowPulse) {
@@ -595,11 +660,12 @@ HZ.HUD = (function () {
         if (b.name === 'shop') {
           // 商店随时可用（探险倒计时中也能布置房间）
           buttonBase(ctx, b, true, 0);
-          font(ctx, 11, true);
+          icon(ctx, 'shop', b.x + 7, b.y + 8);
+          font(ctx, 12, true);
           ctx.fillStyle = P.text;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('商店', b.x + b.w / 2, b.y + b.h / 2);
+          ctx.fillText('商店', b.x + b.w / 2 + 7, b.y + b.h / 2);
           return;
         }
         if (b.name === 'work') {
@@ -608,7 +674,7 @@ HZ.HUD = (function () {
           const busy = HZ.State.workRoundInfo(now).active;
           if (busy) {
             buttonBase(ctx, b, true, 0.35 + 0.35 * Math.sin(now / 240));
-            font(ctx, 11, true);
+            font(ctx, 12, true);
             ctx.fillStyle = P.yellow;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -616,7 +682,7 @@ HZ.HUD = (function () {
             return;
           }
           buttonBase(ctx, b, ws.canWork, 0);
-          font(ctx, 11, true);
+          font(ctx, 12, true);
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           if (ws.canWork) {
@@ -669,7 +735,7 @@ HZ.HUD = (function () {
         }
 
         buttonBase(ctx, b, ready, pulse);
-        font(ctx, unlocked && running > 0 ? 9 : 11, true);
+        font(ctx, running > 0 ? 8 : 12, true);
         ctx.fillStyle = color;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -687,7 +753,7 @@ HZ.HUD = (function () {
 
       buttonBase(ctx, b, ready, pulse);
 
-      font(ctx, 11, true);
+      font(ctx, 12, true);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = ready ? P.text : 'rgba(247,233,207,0.42)';
@@ -735,10 +801,11 @@ HZ.HUD = (function () {
 
     const t = L.expTag;
     pixelBox(ctx, t.x, t.y, t.w, t.h, {
-      fill: 'rgba(48,30,17,0.92)',
-      border: 'rgba(242,193,78,0.65)'
+      fill: '#3a2416',
+      border: '#2a1c12',
+      inner: '#f2c14e'
     });
-    font(ctx, 9, true);
+    font(ctx, 12, true);
     ctx.fillStyle = P.yellow;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -752,10 +819,11 @@ HZ.HUD = (function () {
     if (!HZ.DEV) return;
     const b = L.speed;
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: speedMul > 1 ? 'rgba(150,52,44,0.92)' : 'rgba(48,30,17,0.80)',
-      border: speedMul > 1 ? 'rgba(255,170,150,0.85)' : 'rgba(232,196,138,0.45)'
+      fill: speedMul > 1 ? '#96342c' : '#3a2416',
+      border: '#2a1c12',
+      inner: speedMul > 1 ? '#ffaa96' : '#8d6231'
     });
-    font(ctx, 9, true);
+    font(ctx, 8, true);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -766,11 +834,12 @@ HZ.HUD = (function () {
     if (!HZ.DEV) return;
     L.dev.forEach(function (d) {
       pixelBox(ctx, d.x, d.y, d.w, d.h, {
-        fill: 'rgba(40,26,15,0.70)',
-        border: 'rgba(200,170,130,0.40)'
+        fill: '#2b1c11',
+        border: '#2a1c12',
+        inner: '#5a3a24'
       });
       font(ctx, 8, false);
-      ctx.fillStyle = 'rgba(247,233,207,0.62)';
+      ctx.fillStyle = P.textDim;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(d.label, d.x + d.w / 2, d.y + d.h / 2);
@@ -786,8 +855,9 @@ HZ.HUD = (function () {
 
     const m = modalRect(L.vw, L.vh);
     pixelBox(ctx, m.x, m.y, m.w, m.h, {
-      fill: 'rgba(54,35,21,0.98)',
-      border: 'rgba(240,206,152,0.80)'
+      fill: '#3a2416',
+      border: '#2a1c12',
+      inner: '#c89b6a'
     });
 
     if (panel === 'expedition') drawExpeditionPanel(ctx, state, L, m, now);
@@ -797,14 +867,9 @@ HZ.HUD = (function () {
     else if (panel === 'reset') drawResetPanel(ctx, L, m);
   }
 
-  // ---- 商店面板（底部上滑） ----
+  // ---- 商店面板（顶部滑入） ----
   function drawSeedIcon(ctx, x, y, dim) {
-    ctx.save();
-    ctx.fillStyle = dim ? 'rgba(242,193,78,0.40)' : P.yellow;
-    ctx.beginPath();
-    ctx.ellipse(x, y, 4.2, 3, -0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    icon(ctx, 'seed', Math.round(x - 6), Math.round(y - 6), { alpha: dim ? 0.4 : 1 });
   }
 
   function drawShopPanel(ctx, state, L) {
@@ -813,39 +878,22 @@ HZ.HUD = (function () {
 
     const m = modalRect(L.vw, L.vh);
     const yOff = shopSlideOffset(m);
+    const pm = { x: m.x, y: m.y + yOff, w: m.w, h: m.h };
 
-    pixelBox(ctx, m.x, m.y + yOff, m.w, m.h, {
-      fill: 'rgba(54,35,21,0.98)',
-      border: 'rgba(240,206,152,0.80)'
+    pixelBox(ctx, pm.x, pm.y, pm.w, pm.h, {
+      fill: '#3a2416',
+      border: '#2a1c12',
+      inner: '#c89b6a'
     });
 
-    // 标题与余额
-    font(ctx, 13, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('商店', m.x + 14, m.y + yOff + 16);
-
-    drawSeedIcon(ctx, m.x + m.w - 78, m.y + yOff + 16, false);
-    font(ctx, 10, true);
-    ctx.fillStyle = P.yellow;
-    ctx.textAlign = 'right';
-    ctx.fillText(String(Math.round(state.seeds)), m.x + m.w - 34, m.y + yOff + 16);
+    panelHeader(ctx, pm, '商店', String(Math.round(state.seeds)), 'seed');
 
     // 领养第二只：标题栏小按钮（教程期间不出现）
     const adopt = shopAdoptRect(state, L.vw, L.vh, yOff);
     if (adopt) drawAdoptButton(ctx, state, adopt);
 
     // 关闭
-    const c = { x: m.x + m.w - 24, y: m.y + yOff + 6, w: 18, h: 18 };
-    pixelBox(ctx, c.x, c.y, c.w, c.h, {
-      fill: 'rgba(255,236,200,0.10)',
-      border: 'rgba(255,236,200,0.30)'
-    });
-    font(ctx, 11, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'center';
-    ctx.fillText('×', c.x + c.w / 2, c.y + c.h / 2 + 1);
+    drawCloseButton(ctx, { x: m.x + m.w - 24, y: pm.y + 6, w: 18, h: 18 });
 
     // 条目
     const room = state.room || { inventory: [], placedEver: [] };
@@ -859,15 +907,16 @@ HZ.HUD = (function () {
     ctx.fillStyle = P.textDim;
     ctx.textAlign = 'center';
     ctx.fillText('轻点购买 · 按住拖到房间摆放 · 拖到「收回」区可放回库存',
-      m.x + m.w / 2, m.y + yOff + m.h - 11);
+      pm.x + pm.w / 2, pm.y + pm.h - 10);
   }
 
   function drawAdoptButton(ctx, state, b) {
     const info = adoptInfo(state);
     const enabled = info.ok;
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: enabled ? 'rgba(242,193,78,0.92)' : 'rgba(0,0,0,0.30)',
-      border: enabled ? 'rgba(255,236,200,0.80)' : 'rgba(255,236,200,0.12)'
+      fill: enabled ? '#f2c14e' : '#2b1c11',
+      border: '#2a1c12',
+      inner: enabled ? '#fff1b8' : '#5a3a24'
     });
     font(ctx, 8, true);
     ctx.fillStyle = enabled ? '#3b2416' : 'rgba(247,233,207,0.42)';
@@ -886,42 +935,43 @@ HZ.HUD = (function () {
     const x = cell.x, y = cell.y;
 
     pixelBox(ctx, x, y, cell.w, cell.h, {
-      fill: afford ? 'rgba(255,236,200,0.08)' : 'rgba(0,0,0,0.30)',
-      border: afford ? 'rgba(255,236,200,0.22)' : 'rgba(255,236,200,0.08)'
+      fill: afford ? '#4c301f' : '#2b1c11',
+      border: '#2a1c12',
+      inner: afford ? '#8d6231' : '#3a2416'
     });
 
-    // 占位缩略图
-    pixelBox(ctx, x + 6, y + 12, 40, 40, {
-      fill: 'rgba(0,0,0,0.28)',
-      border: 'rgba(255,236,200,0.14)'
+    pixelBox(ctx, x + 5, y + 11, 34, 34, {
+      fill: '#24170e',
+      border: '#2a1c12',
+      inner: '#5a3a24'
     });
-    HZ.Furniture.drawPreview(ctx, def.id, x + 26, y + 32, 34, 32);
+    HZ.Furniture.drawPreview(ctx, def.id, x + 22, y + 28, 28, 26);
 
-    font(ctx, 10, true);
+    font(ctx, 12, true);
     ctx.fillStyle = afford ? P.text : 'rgba(247,233,207,0.42)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(def.name, x + 52, y + 18);
+    ctx.fillText(def.name, x + 44, y + 15, cell.w - 48);
 
     // 价格
-    drawSeedIcon(ctx, x + 56, y + 33, !afford);
-    font(ctx, 9, true);
+    drawSeedIcon(ctx, x + 50, y + 34, !afford);
+    font(ctx, 8, true);
     ctx.fillStyle = afford ? P.yellow : 'rgba(255,159,147,0.62)';
     ctx.textAlign = 'left';
-    ctx.fillText(String(def.price), x + 63, y + 33);
+    ctx.fillText(String(def.price), x + 59, y + 34);
 
     // 已购 / 已摆过标记
     font(ctx, 8, false);
     ctx.textAlign = 'left';
     if (inv > 0) {
       ctx.fillStyle = '#9ad6a0';
-      ctx.fillText('已购 ×' + inv, x + 52, y + 50);
+      ctx.fillText('已购 ×' + inv, x + 44, y + 47);
     } else if (ever) {
       ctx.fillStyle = 'rgba(247,233,207,0.42)';
-      ctx.fillText('已摆过', x + 52, y + 50);
+      ctx.fillText('已摆过', x + 44, y + 47);
     } else if (!afford) {
       ctx.fillStyle = 'rgba(255,179,167,0.72)';
-      ctx.fillText('瓜子不够', x + 52, y + 50);
+      ctx.fillText('瓜子不够', x + 44, y + 47);
     }
   }
 
@@ -930,10 +980,11 @@ HZ.HUD = (function () {
     L2.tabs.forEach(function (t) {
       const active = expTab === t.tab;
       pixelBox(ctx, t.x, t.y, t.w, t.h, {
-        fill: active ? 'rgba(255,236,200,0.18)' : 'rgba(0,0,0,0.24)',
-        border: active ? 'rgba(242,193,78,0.80)' : 'rgba(255,236,200,0.14)'
+        fill: active ? '#6b4529' : '#2b1c11',
+        border: '#2a1c12',
+        inner: active ? '#f2c14e' : '#5a3a24'
       });
-      font(ctx, 10, true);
+      font(ctx, 12, true);
       ctx.fillStyle = active ? P.yellow : P.textDim;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -948,31 +999,14 @@ HZ.HUD = (function () {
     const score = HZ.State.statusScore(state, owner || undefined);
     const pool = (C.photos && C.photos.pool) || [];
 
-    font(ctx, 13, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('探险', m.x + 14, m.y + 18);
-
-    font(ctx, 9, false);
-    ctx.fillStyle = P.textDim;
-    ctx.textAlign = 'right';
-    if (expTab === 'photos') {
-      ctx.fillText('照片 ' + HZ.State.photoCount(state) + '/' + pool.length, m.x + m.w - 32, m.y + 18);
-    } else {
-      ctx.fillText('状态分 ' + Math.round(score), m.x + m.w - 32, m.y + 18);
-    }
+    const meta = expTab === 'photos'
+      ? (HZ.State.photoCount(state) + '/' + pool.length)
+      : ('状态分 ' + Math.round(score));
+    panelHeader(ctx, m, '探险', meta, expTab === 'photos' ? 'photo' : null);
 
     // 关闭按钮
     const c = L2.close;
-    pixelBox(ctx, c.x, c.y, c.w, c.h, {
-      fill: 'rgba(255,236,200,0.10)',
-      border: 'rgba(255,236,200,0.30)'
-    });
-    font(ctx, 11, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'center';
-    ctx.fillText('×', c.x + c.w / 2, c.y + c.h / 2 + 1);
+    drawCloseButton(ctx, c);
 
     drawExpTabs(ctx, L2);
 
@@ -996,11 +1030,12 @@ HZ.HUD = (function () {
     const locked = !st && ownerLevel < sd.unlockLevel && !guideOpen;
 
     pixelBox(ctx, card.x, card.y, card.w, card.h, {
-      fill: locked ? 'rgba(0,0,0,0.26)' : 'rgba(255,236,200,0.06)',
-      border: locked ? 'rgba(255,236,200,0.08)' : 'rgba(255,236,200,0.18)'
+      fill: locked ? '#2b1c11' : '#4c301f',
+      border: '#2a1c12',
+      inner: locked ? '#3a2416' : '#8d6231'
     });
 
-    font(ctx, 11, true);
+    font(ctx, 12, true);
     ctx.fillStyle = locked ? 'rgba(247,233,207,0.42)' : P.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -1019,7 +1054,8 @@ HZ.HUD = (function () {
     }
 
     if (locked) {
-      font(ctx, 9, false);
+      ctx.textAlign = 'left';
+      font(ctx, 8, false);
       ctx.fillStyle = 'rgba(247,233,207,0.40)';
       ctx.fillText('Lv' + sd.unlockLevel + ' 解锁' + sd.name, card.x + 10, card.y + 42);
       font(ctx, 8, false);
@@ -1037,11 +1073,12 @@ HZ.HUD = (function () {
           score < C.expeditionRules.minScoreForLong;
 
         pixelBox(ctx, row.x, row.y, row.w, row.h, {
-          fill: tierLocked ? 'rgba(0,0,0,0.26)' : 'rgba(255,236,200,0.08)',
-          border: tierLocked ? 'rgba(255,236,200,0.07)' : 'rgba(255,236,200,0.20)'
+          fill: tierLocked ? '#2b1c11' : '#5a3a24',
+          border: '#2a1c12',
+          inner: tierLocked ? '#3a2416' : '#8d6231'
         });
 
-        font(ctx, 10, true);
+        font(ctx, 12, true);
         ctx.fillStyle = tierLocked ? 'rgba(247,233,207,0.38)' : P.text;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
@@ -1072,13 +1109,13 @@ HZ.HUD = (function () {
 
     // 已在探险：倒计时 / 领取
     const done = now >= st.endsAt;
-    font(ctx, 10, true);
+    font(ctx, 12, true);
     ctx.fillStyle = done ? '#9ad6a0' : P.yellow;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(done ? '鼠鼠回来了' : '探险中', card.x + 10, card.y + 44);
 
-    font(ctx, done ? 14 : 18, true);
+    font(ctx, 16, false, 'title');
     ctx.fillStyle = done ? '#9ad6a0' : P.text;
     ctx.textAlign = 'center';
     ctx.fillText(done ? '已归来' : fmtClock(Math.max(0, st.endsAt - now)),
@@ -1094,10 +1131,11 @@ HZ.HUD = (function () {
       const b = card.claim;
       const pulse = 0.55 + 0.35 * Math.sin(now / 240);
       pixelBox(ctx, b.x, b.y, b.w, b.h, {
-        fill: 'rgba(242,193,78,0.92)',
-        border: 'rgba(255,236,200,' + (0.55 + pulse * 0.4).toFixed(2) + ')'
+        fill: '#f2c14e',
+        border: '#2a1c12',
+        inner: pulse > 0.5 ? '#fff1b8' : '#d8a04b'
       });
-      font(ctx, 11, true);
+      font(ctx, 12, true, 'title');
       ctx.fillStyle = '#3b2416';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1135,15 +1173,16 @@ HZ.HUD = (function () {
 
   function drawPhotoCell(ctx, cell, def, owned) {
     pixelBox(ctx, cell.x, cell.y, cell.w, cell.h, {
-      fill: owned ? 'rgba(255,236,200,0.08)' : 'rgba(0,0,0,0.26)',
-      border: owned ? 'rgba(255,236,200,0.18)' : 'rgba(255,236,200,0.06)'
+      fill: owned ? '#4c301f' : '#2b1c11',
+      border: '#2a1c12',
+      inner: owned ? '#8d6231' : '#3a2416'
     });
     const aw = 34, ah = 28;
     const ax = cell.x + 6;
     const ay = cell.y + 6;
     drawPhotoArt(ctx, def, ax, ay, aw, ah, owned);
 
-    font(ctx, 9, true);
+    font(ctx, 12, true);
     ctx.fillStyle = owned ? P.text : 'rgba(247,233,207,0.35)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -1202,7 +1241,7 @@ HZ.HUD = (function () {
   function drawResultPanel(ctx, state, L, m, now) {
     const r = state.lastResult || { seeds: 0, material: false, empty: false, doubled: false };
 
-    font(ctx, 13, true);
+    font(ctx, 16, false, 'title');
     ctx.fillStyle = P.text;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1210,17 +1249,17 @@ HZ.HUD = (function () {
 
     ctx.textAlign = 'center';
     if (r.empty) {
-      font(ctx, 10, false);
+      font(ctx, 12, false);
       ctx.fillStyle = '#ffb3a7';
       ctx.fillText('空手而归，一身泥', m.x + m.w / 2, m.y + 56);
       ctx.fillStyle = P.textDim;
       ctx.fillText('清洁 -30，洗个澡就好', m.x + m.w / 2, m.y + 76);
     } else {
-      font(ctx, 18, true);
+      font(ctx, 16, false, 'title');
       ctx.fillStyle = P.yellow;
       ctx.fillText('+' + r.seeds + ' 瓜子', m.x + m.w / 2, m.y + 56);
 
-      font(ctx, 9, false);
+      font(ctx, 8, false);
       ctx.fillStyle = P.textDim;
       const extra = [];
       if (r.material) extra.push('带回 1 个材料');
@@ -1233,16 +1272,12 @@ HZ.HUD = (function () {
         const text = r.dup
           ? '重复照片 ' + r.photoName + ' 折算 +' + (r.dupSeeds || 20) + ' 瓜子'
           : '新照片 · ' + r.photoName;
-        font(ctx, 9, true);
+        font(ctx, 8, true);
         const tw = ctx.measureText(text).width;
         const chip = 12;
         const startX = m.x + Math.round((m.w - (tw + chip + 5)) / 2);
         const cy = m.y + 106;
-        ctx.fillStyle = def ? (def.color || '#c9a36b') : '#c9a36b';
-        ctx.fillRect(startX, cy - chip / 2, chip, chip);
-        ctx.strokeStyle = 'rgba(255,236,200,0.55)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(startX + 0.5, cy - chip / 2 + 0.5, chip - 1, chip - 1);
+        icon(ctx, 'photo', startX, cy - chip / 2);
         ctx.fillStyle = r.dup ? P.textDim : P.text;
         ctx.textAlign = 'left';
         ctx.fillText(text, startX + chip + 5, cy + 1);
@@ -1254,10 +1289,11 @@ HZ.HUD = (function () {
       const disabled = b.kind === 'adDouble' &&
         (r.doubled || r.empty || r.seeds <= 0 || !HZ.State.canWatchAd(state, now));
       pixelBox(ctx, b.x, b.y, b.w, b.h, {
-        fill: disabled ? 'rgba(0,0,0,0.30)' : (b.kind === 'adDouble' ? 'rgba(178,62,52,0.92)' : 'rgba(255,236,200,0.14)'),
-        border: 'rgba(255,236,200,0.28)'
+        fill: disabled ? '#2b1c11' : (b.kind === 'adDouble' ? '#b23e34' : '#4c301f'),
+        border: '#2a1c12',
+        inner: disabled ? '#3a2416' : (b.kind === 'adDouble' ? '#ffaa96' : '#c89b6a')
       });
-      font(ctx, 10, true);
+      font(ctx, 12, true);
       ctx.fillStyle = disabled ? 'rgba(247,233,207,0.35)' : P.text;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1266,23 +1302,24 @@ HZ.HUD = (function () {
   }
 
   function drawResetPanel(ctx, L, m) {
-    font(ctx, 12, true);
+    font(ctx, 16, false, 'title');
     ctx.fillStyle = P.text;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('确定重置存档？', m.x + m.w / 2, m.y + 34);
 
-    font(ctx, 9, false);
+    font(ctx, 8, false);
     ctx.fillStyle = P.textDim;
     ctx.fillText('等级、瓜子、数值全部清空', m.x + m.w / 2, m.y + 54);
 
     const btns = resetButtons(L.vw, L.vh);
     btns.forEach(function (b) {
       pixelBox(ctx, b.x, b.y, b.w, b.h, {
-        fill: b.kind === 'doReset' ? 'rgba(178,62,52,0.92)' : 'rgba(255,236,200,0.14)',
-        border: 'rgba(255,236,200,0.28)'
+        fill: b.kind === 'doReset' ? '#b23e34' : '#4c301f',
+        border: '#2a1c12',
+        inner: b.kind === 'doReset' ? '#ffaa96' : '#c89b6a'
       });
-      font(ctx, 10, true);
+      font(ctx, 12, true);
       ctx.fillStyle = P.text;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1295,10 +1332,11 @@ HZ.HUD = (function () {
     T.tabs.forEach(function (t) {
       const active = todayTab === t.tab;
       pixelBox(ctx, t.x, t.y, t.w, t.h, {
-        fill: active ? 'rgba(255,236,200,0.18)' : 'rgba(0,0,0,0.24)',
-        border: active ? 'rgba(242,193,78,0.80)' : 'rgba(255,236,200,0.14)'
+        fill: active ? '#6b4529' : '#2b1c11',
+        border: '#2a1c12',
+        inner: active ? '#f2c14e' : '#5a3a24'
       });
-      font(ctx, 10, true);
+      font(ctx, 12, true);
       ctx.fillStyle = active ? P.yellow : P.textDim;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1308,28 +1346,9 @@ HZ.HUD = (function () {
 
   function drawTodayPanel(ctx, state, L, m, now) {
     const T = todayLayout(L.vw, L.vh);
-
-    font(ctx, 13, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('今日', m.x + 14, m.y + 18);
-
     const info = HZ.State.checkinState(state, now);
-    font(ctx, 9, false);
-    ctx.fillStyle = P.textDim;
-    ctx.textAlign = 'right';
-    ctx.fillText(info.signedToday ? '今日已签到' : '新的一天，先签到吧', m.x + m.w - 32, m.y + 18);
-
-    const c = T.close;
-    pixelBox(ctx, c.x, c.y, c.w, c.h, {
-      fill: 'rgba(255,236,200,0.10)',
-      border: 'rgba(255,236,200,0.30)'
-    });
-    font(ctx, 11, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'center';
-    ctx.fillText('×', c.x + c.w / 2, c.y + c.h / 2 + 1);
+    panelHeader(ctx, m, '今日', info.signedToday ? '今日已签到' : '新的一天，先签到吧');
+    drawCloseButton(ctx, T.close);
 
     drawTodayTabs(ctx, T);
 
@@ -1346,10 +1365,9 @@ HZ.HUD = (function () {
       const isToday = info.signedToday && cell.day === info.nextDay;
 
       pixelBox(ctx, cell.x, cell.y, cell.w, cell.h, {
-        fill: claimed ? 'rgba(154,214,160,0.10)'
-          : (isNext ? 'rgba(242,193,78,0.16)' : 'rgba(0,0,0,0.24)'),
-        border: isNext ? 'rgba(242,193,78,0.85)'
-          : (isToday ? 'rgba(255,236,200,0.35)' : 'rgba(255,236,200,0.12)')
+        fill: claimed ? '#3a4a32' : (isNext ? '#5a3f1c' : '#2b1c11'),
+        border: '#2a1c12',
+        inner: isNext ? '#f2c14e' : (isToday ? '#c89b6a' : (claimed ? '#6f8a5c' : '#3a2416'))
       });
 
       font(ctx, 8, true);
@@ -1358,15 +1376,11 @@ HZ.HUD = (function () {
       ctx.textBaseline = 'middle';
       ctx.fillText('第' + cell.day + '天', cell.x + cell.w / 2, cell.y + 14);
 
-      // 瓜子占位图标 + 数量
-      ctx.fillStyle = claimed ? 'rgba(242,193,78,0.55)' : P.yellow;
-      ctx.beginPath();
-      ctx.ellipse(cell.x + cell.w / 2, cell.y + 36, 5, 3.6, -0.3, 0, Math.PI * 2);
-      ctx.fill();
+      icon(ctx, 'seed', Math.round(cell.x + cell.w / 2 - 6), cell.y + 24, { alpha: claimed ? 0.55 : 1 });
 
-      font(ctx, cell.day === 7 ? 11 : 12, true);
+      font(ctx, 12, true);
       ctx.fillStyle = claimed ? 'rgba(154,214,160,0.85)' : P.yellow;
-      ctx.fillText(String(cell.seeds), cell.x + cell.w / 2, cell.y + 54);
+      ctx.fillText(String(cell.seeds), cell.x + cell.w / 2, cell.y + 51);
 
       font(ctx, 8, false);
       ctx.fillStyle = claimed ? '#9ad6a0' : (isNext ? P.yellow : 'rgba(247,233,207,0.42)');
@@ -1385,7 +1399,7 @@ HZ.HUD = (function () {
     } else {
       tip = '签到领取第 ' + info.nextDay + ' 天奖励 · 7 天一轮循环';
     }
-    font(ctx, 9, false);
+    font(ctx, 8, false);
     ctx.fillStyle = P.textDim;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1393,16 +1407,17 @@ HZ.HUD = (function () {
 
     font(ctx, 8, false);
     ctx.fillStyle = 'rgba(247,233,207,0.38)';
-    ctx.fillText('第 7 天为皮肤碎片占位（测试版折算 300 瓜子）', T.m.x + T.m.w / 2, T.m.y + 170);
+    ctx.fillText('第 7 天 · 皮肤碎片（测试版折算 300 瓜子）', T.m.x + T.m.w / 2, T.m.y + 170);
 
     // 签到按钮
     const b = T.checkinClaim;
     const disabled = info.signedToday;
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: disabled ? 'rgba(0,0,0,0.30)' : 'rgba(242,193,78,0.92)',
-      border: disabled ? 'rgba(255,236,200,0.16)' : 'rgba(255,236,200,0.85)'
+      fill: disabled ? '#2b1c11' : '#f2c14e',
+      border: '#2a1c12',
+      inner: disabled ? '#3a2416' : '#fff1b8'
     });
-    font(ctx, 10, true);
+    font(ctx, 12, true);
     ctx.fillStyle = disabled ? 'rgba(247,233,207,0.38)' : '#3b2416';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1413,10 +1428,11 @@ HZ.HUD = (function () {
     if (info.canMakeup) {
       const mk = T.makeup;
       pixelBox(ctx, mk.x, mk.y, mk.w, mk.h, {
-        fill: 'rgba(178,62,52,0.90)',
-        border: 'rgba(255,190,170,0.70)'
+        fill: '#b23e34',
+        border: '#2a1c12',
+        inner: '#ffaa96'
       });
-      font(ctx, 10, true);
+      font(ctx, 12, true);
       ctx.fillStyle = P.text;
       ctx.fillText('看广告补签', mk.x + mk.w / 2, mk.y + mk.h / 2);
     }
@@ -1430,33 +1446,32 @@ HZ.HUD = (function () {
       const done = count >= def.goal;
 
       pixelBox(ctx, row.x, row.y, row.w, row.h, {
-        fill: claimed ? 'rgba(255,236,200,0.04)'
-          : (done ? 'rgba(255,236,200,0.10)' : 'rgba(0,0,0,0.22)'),
-        border: claimed ? 'rgba(255,236,200,0.08)'
-          : (done ? 'rgba(242,193,78,0.55)' : 'rgba(255,236,200,0.12)')
+        fill: claimed ? '#2b1c11' : (done ? '#4c301f' : '#2b1c11'),
+        border: '#2a1c12',
+        inner: done && !claimed ? '#f2c14e' : '#3a2416'
       });
 
-      font(ctx, 9, true);
+      font(ctx, 12, true);
       ctx.fillStyle = claimed ? P.textDim : P.text;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(def.name, row.x + 8, row.y + row.h / 2);
 
-      font(ctx, 9, true);
+      font(ctx, 12, true);
       ctx.fillStyle = done ? '#9ad6a0' : P.textDim;
       ctx.fillText(Math.min(count, def.goal) + '/' + def.goal, row.x + 158, row.y + row.h / 2);
 
-      font(ctx, 9, true);
+      font(ctx, 12, true);
       ctx.fillStyle = P.yellow;
       ctx.fillText('+' + def.seeds + ' 瓜子', row.x + 216, row.y + row.h / 2);
 
       const b = row.claim;
       pixelBox(ctx, b.x, b.y, b.w, b.h, {
-        fill: claimed ? 'rgba(0,0,0,0.28)' : (done ? 'rgba(242,193,78,0.92)' : 'rgba(0,0,0,0.28)'),
-        border: claimed ? 'rgba(255,236,200,0.10)'
-          : (done ? 'rgba(255,236,200,0.80)' : 'rgba(255,236,200,0.14)')
+        fill: claimed ? '#2b1c11' : (done ? '#f2c14e' : '#2b1c11'),
+        border: '#2a1c12',
+        inner: claimed ? '#3a2416' : (done ? '#fff1b8' : '#3a2416')
       });
-      font(ctx, 9, true);
+      font(ctx, 12, true);
       ctx.fillStyle = claimed ? 'rgba(247,233,207,0.35)'
         : (done ? '#3b2416' : 'rgba(247,233,207,0.42)');
       ctx.textAlign = 'center';
@@ -1471,11 +1486,11 @@ HZ.HUD = (function () {
     const allClaimed = HZ.State.allTasksClaimed(state);
 
     pixelBox(ctx, bonus.x, bonus.y, bonus.w, bonus.h, {
-      fill: bonusClaimed ? 'rgba(255,236,200,0.04)'
-        : (allClaimed ? 'rgba(242,193,78,0.14)' : 'rgba(0,0,0,0.24)'),
-      border: allClaimed && !bonusClaimed ? 'rgba(242,193,78,0.70)' : 'rgba(255,236,200,0.12)'
+      fill: bonusClaimed ? '#2b1c11' : (allClaimed ? '#4c301f' : '#2b1c11'),
+      border: '#2a1c12',
+      inner: allClaimed && !bonusClaimed ? '#f2c14e' : '#3a2416'
     });
-    font(ctx, 9, true);
+    font(ctx, 12, true);
     ctx.fillStyle = allClaimed ? P.yellow : P.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -1486,12 +1501,11 @@ HZ.HUD = (function () {
 
     const bb = bonus.claim;
     pixelBox(ctx, bb.x, bb.y, bb.w, bb.h, {
-      fill: bonusClaimed ? 'rgba(0,0,0,0.28)'
-        : (allClaimed ? 'rgba(242,193,78,0.92)' : 'rgba(0,0,0,0.28)'),
-      border: bonusClaimed ? 'rgba(255,236,200,0.10)'
-        : (allClaimed ? 'rgba(255,236,200,0.80)' : 'rgba(255,236,200,0.14)')
+      fill: bonusClaimed ? '#2b1c11' : (allClaimed ? '#f2c14e' : '#2b1c11'),
+      border: '#2a1c12',
+      inner: bonusClaimed ? '#3a2416' : (allClaimed ? '#fff1b8' : '#3a2416')
     });
-    font(ctx, 9, true);
+    font(ctx, 12, true);
     ctx.fillStyle = bonusClaimed ? 'rgba(247,233,207,0.35)'
       : (allClaimed ? '#3b2416' : 'rgba(247,233,207,0.42)');
     ctx.textAlign = 'center';
@@ -1508,10 +1522,11 @@ HZ.HUD = (function () {
   // ---- 打工面板：可开工 / 进行中 / 结算 三态 ----
   function drawWorkAction(ctx, b, label, enabled) {
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: enabled ? 'rgba(242,193,78,0.92)' : 'rgba(0,0,0,0.30)',
-      border: enabled ? 'rgba(255,236,200,0.80)' : 'rgba(255,236,200,0.14)'
+      fill: enabled ? '#f2c14e' : '#2b1c11',
+      border: '#2a1c12',
+      inner: enabled ? '#fff1b8' : '#3a2416'
     });
-    font(ctx, 12, true);
+    font(ctx, 16, false, 'title');
     ctx.fillStyle = enabled ? '#3b2416' : 'rgba(247,233,207,0.38)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1524,26 +1539,8 @@ HZ.HUD = (function () {
     const ws = HZ.State.getWorkState(state, now);
     const info = HZ.State.workRoundInfo(now);
 
-    font(ctx, 13, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('打工', m.x + 14, m.y + 18);
-
-    font(ctx, 9, false);
-    ctx.fillStyle = P.textDim;
-    ctx.textAlign = 'right';
-    ctx.fillText('工时 ' + ws.shifts + '/' + ws.max, m.x + m.w - 32, m.y + 18);
-
-    const c = W.close;
-    pixelBox(ctx, c.x, c.y, c.w, c.h, {
-      fill: 'rgba(255,236,200,0.10)',
-      border: 'rgba(255,236,200,0.30)'
-    });
-    font(ctx, 11, true);
-    ctx.fillStyle = P.text;
-    ctx.textAlign = 'center';
-    ctx.fillText('×', c.x + c.w / 2, c.y + c.h / 2 + 1);
+    panelHeader(ctx, m, '打工', '工时 ' + ws.shifts + '/' + ws.max);
+    drawCloseButton(ctx, W.close);
 
     if (info.phase === 'playing') drawWorkPlaying(ctx, W, info, cfg);
     else if (info.phase === 'settled') drawWorkSettled(ctx, W, info.result, cfg);
@@ -1553,28 +1550,28 @@ HZ.HUD = (function () {
   function drawWorkReady(ctx, W, ws, cfg) {
     const cx = W.m.x + W.m.w / 2;
 
-    font(ctx, 14, true);
+    font(ctx, 16, false, 'title');
     ctx.fillStyle = ws.canWork ? P.yellow : 'rgba(247,233,207,0.55)';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('工时 ' + ws.shifts + ' / ' + ws.max, cx, W.m.y + 56);
-
-    font(ctx, 9, false);
-    ctx.fillStyle = P.textDim;
-    if (ws.shifts >= ws.max) {
-      ctx.fillText('工时已满 · 随时可以开工', cx, W.m.y + 78);
-    } else {
-      ctx.fillText('下一点工时 ' + fmtClock(ws.nextInSec * 1000), cx, W.m.y + 78);
-    }
-
-    font(ctx, 9, false);
-    ctx.fillStyle = P.text;
-    ctx.fillText('每轮 ' + cfg.bagsPerRound + ' 个袋子 · 底薪 ' + cfg.basePay +
-      ' · 完美 +' + cfg.perfectBonus + ' / 合格 +' + cfg.goodBonus, cx, W.m.y + 120);
+    ctx.fillText('工时 ' + ws.shifts + ' / ' + ws.max, cx, W.m.y + 50);
 
     font(ctx, 8, false);
     ctx.fillStyle = P.textDim;
-    ctx.fillText('指针到亮区时点「装袋」· 超时按偏出，底薪照给', cx, W.m.y + 140);
+    if (ws.shifts >= ws.max) {
+      ctx.fillText('工时已满 · 随时可以开工', cx, W.m.y + 68);
+    } else {
+      ctx.fillText('下一点工时 ' + fmtClock(ws.nextInSec * 1000), cx, W.m.y + 68);
+    }
+
+    font(ctx, 8, false);
+    ctx.fillStyle = P.text;
+    ctx.fillText('每轮 ' + cfg.bagsPerRound + ' 个袋子 · 底薪 ' + cfg.basePay, cx, W.m.y + 92);
+    ctx.fillText('完美 +' + cfg.perfectBonus + ' · 合格 +' + cfg.goodBonus + ' · 超时按偏出', cx, W.m.y + 108);
+
+    font(ctx, 8, false);
+    ctx.fillStyle = P.textDim;
+    ctx.fillText('指针到亮区时点「装袋」', cx, W.m.y + 126);
 
     drawWorkAction(ctx, W.action, ws.canWork ? '开工' : '暂无工时', ws.canWork);
   }
@@ -1585,28 +1582,28 @@ HZ.HUD = (function () {
     // 判定停留期间仍显示刚判的那一袋，停留结束再跳到下一袋
     const currentBag = fb ? Math.max(1, info.bag) : Math.min(info.bag + 1, info.bags);
 
-    font(ctx, 10, true);
+    font(ctx, 12, true);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('第 ' + currentBag + '/' + info.bags + ' 个袋子', m.x + 26, m.y + 50);
+    ctx.fillText('第 ' + currentBag + '/' + info.bags + ' 个袋子', m.x + 24, m.y + 48);
 
-    font(ctx, 10, true);
+    font(ctx, 12, true);
     ctx.fillStyle = info.timeLeftSec <= 5 ? '#ffb3a7' : P.yellow;
     ctx.textAlign = 'right';
-    ctx.fillText('剩余 ' + info.timeLeftSec + ' 秒', m.x + m.w - 26, m.y + 50);
+    ctx.fillText('剩余 ' + info.timeLeftSec + ' 秒', m.x + m.w - 24, m.y + 48);
 
     // 三袋进度点
     for (let i = 0; i < info.bags; i++) {
       ctx.beginPath();
-      ctx.arc(m.x + m.w / 2 - (info.bags - 1) * 12 + i * 24, m.y + 70, 4, 0, Math.PI * 2);
-      ctx.fillStyle = i < info.bag ? P.yellow : 'rgba(255,236,200,0.22)';
+      ctx.arc(m.x + m.w / 2 - (info.bags - 1) * 12 + i * 24, m.y + 64, 4, 0, Math.PI * 2);
+      ctx.fillStyle = i < info.bag ? P.yellow : '#5a3a24';
       ctx.fill();
     }
 
     drawWorkTrack(ctx, W.track, info, cfg);
 
-    font(ctx, fb ? 13 : 8, !!fb);
+    font(ctx, fb ? 12 : 8, !!fb);
     if (fb) {
       ctx.fillStyle = fb.grade === 'perfect' ? '#9ad6a0'
         : (fb.grade === 'good' ? P.yellow : '#ffb3a7');
@@ -1616,7 +1613,7 @@ HZ.HUD = (function () {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(fb ? (fb.label + (fb.bonus > 0 ? ' +' + fb.bonus : '')) : '指针到亮区时点「装袋」',
-      m.x + m.w / 2, m.y + 140);
+      m.x + m.w / 2, m.y + 118);
 
     drawWorkAction(ctx, W.action, info.canJudge ? '装袋' : '稍等…', info.canJudge);
   }
@@ -1624,22 +1621,23 @@ HZ.HUD = (function () {
   // 判定轨道：黄色为合格区，绿色为完美区，竖线为指针
   function drawWorkTrack(ctx, t, info, cfg) {
     pixelBox(ctx, t.x, t.y, t.w, t.h, {
-      fill: 'rgba(0,0,0,0.46)',
-      border: 'rgba(255,236,200,0.18)'
+      fill: '#24170e',
+      border: '#2a1c12',
+      inner: '#5a3a24'
     });
 
-    ctx.fillStyle = 'rgba(242,193,78,0.26)';
+    ctx.fillStyle = '#6b5a2a';
     ctx.fillRect(t.x + t.w * (0.5 - cfg.goodHalf), t.y + 2, t.w * cfg.goodHalf * 2, t.h - 4);
-    ctx.fillStyle = 'rgba(154,214,160,0.52)';
+    ctx.fillStyle = '#4f7a52';
     ctx.fillRect(t.x + t.w * (0.5 - cfg.perfectHalf), t.y + 2, t.w * cfg.perfectHalf * 2, t.h - 4);
 
-    ctx.fillStyle = 'rgba(255,255,255,0.30)';
+    ctx.fillStyle = '#c89b6a';
     ctx.fillRect(t.x + t.w / 2 - 1, t.y + 2, 2, t.h - 4);
 
     const px = t.x + t.w * info.pointer;
     ctx.fillStyle = P.yellow;
     ctx.fillRect(px - 2, t.y - 3, 4, t.h + 6);
-    ctx.fillStyle = 'rgba(255,236,200,0.90)';
+    ctx.fillStyle = '#fff1b8';
     ctx.fillRect(px - 1, t.y - 3, 1, t.h + 6);
   }
 
@@ -1647,26 +1645,26 @@ HZ.HUD = (function () {
     const m = W.m;
 
     if (!result) {
-      font(ctx, 10, false);
+      font(ctx, 12, false);
       ctx.fillStyle = P.textDim;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('这一轮没有完成，工时未消耗', m.x + m.w / 2, m.y + 90);
+      ctx.fillText('这一轮没有完成，工时未消耗', m.x + m.w / 2, m.y + 84);
       drawWorkAction(ctx, W.action, '收工', true);
       return;
     }
 
-    font(ctx, 11, true);
+    font(ctx, 12, true);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('本轮结算', m.x + 26, m.y + 46);
+    ctx.fillText('本轮结算', m.x + 24, m.y + 42);
 
     if (result.timeout) {
       font(ctx, 8, false);
       ctx.fillStyle = '#ffb3a7';
       ctx.textAlign = 'right';
-      ctx.fillText('超时收工 · 未装的袋子按偏出', m.x + m.w - 26, m.y + 46);
+      ctx.fillText('超时收工 · 未装的袋子按偏出', m.x + m.w - 24, m.y + 42);
     }
 
     const counts = { perfect: 0, good: 0, miss: 0 };
@@ -1679,28 +1677,23 @@ HZ.HUD = (function () {
       { label: '差一点 ×' + counts.miss, value: 0 }
     ];
     rows.forEach(function (row, i) {
-      const y = m.y + 68 + i * 20;
-      font(ctx, 10, false);
+      const y = m.y + 58 + i * 15;
+      font(ctx, 12, false);
       ctx.fillStyle = P.textDim;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(row.label, m.x + 40, y);
-      font(ctx, 10, true);
+      ctx.fillText(row.label, m.x + 34, y);
+      font(ctx, 12, true);
       ctx.fillStyle = row.value > 0 ? P.yellow : P.textDim;
       ctx.textAlign = 'right';
-      ctx.fillText('+' + row.value, m.x + m.w - 40, y);
+      ctx.fillText('+' + row.value, m.x + m.w - 34, y);
     });
 
-    font(ctx, 16, true);
+    font(ctx, 16, false, 'title');
     ctx.fillStyle = P.yellow;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('合计 +' + result.total + ' 瓜子', m.x + m.w / 2, m.y + 168);
-
-    font(ctx, 9, false);
-    ctx.fillStyle = P.textDim;
-    ctx.fillText('消耗 1 点工时 · 剩余 ' + result.shiftsLeft + ' / ' + cfg.maxShifts,
-      m.x + m.w / 2, m.y + 188);
+    ctx.fillText('合计 +' + result.total + ' 瓜子', m.x + m.w / 2, m.y + 122);
 
     drawWorkAction(ctx, W.action, '收工', true);
   }
@@ -1795,9 +1788,9 @@ HZ.HUD = (function () {
   function tutorialContinueRect(bubble, bh, label) {
     return {
       kind: 'tutorialContinue', label: label,
-      x: bubble.x + bubble.w - 92,
-      y: bubble.y + bh - 28,
-      w: 80, h: 22
+      x: bubble.x + bubble.w - 100,
+      y: bubble.y + bh - 30,
+      w: 88, h: 24
     };
   }
 
@@ -1808,10 +1801,10 @@ HZ.HUD = (function () {
       (def.target === 'panel:shop' && panel === 'shop');
     const text = (panelOpen && def.panelText) ? def.panelText : def.text;
 
-    const bw = 300;
-    const lines = wrapChars(text, Math.floor((bw - 20) / 9));
+    const bw = 320;
+    const lines = wrapChars(text, Math.floor((bw - 20) / 12));
     const hasContinue = !!def.continueLabel;
-    const bh = 12 + 14 + lines.length * 13 + (hasContinue ? 32 : 0);
+    const bh = 12 + 16 + lines.length * 16 + (hasContinue ? 34 : 0);
 
     let bx, by;
     if (!hole) {
@@ -1822,10 +1815,10 @@ HZ.HUD = (function () {
       bx = Math.round((vw - bw) / 2);
       by = 4;
     } else if (panel === 'shop' && step === 6) {
-      // 商店滑入动画期间 hole 会移动；气泡固定放在终态面板上方，避免跟着抖动
+      // 商店改为顶部面板：气泡固定在终态面板下方，避免跟着滑入抖动
       const fm = modalRect(vw, vh);
       bx = Math.round((vw - bw) / 2);
-      by = Math.max(6, fm.y - bh - 14);
+      by = Math.min(vh - bh - 6, fm.y + fm.h + 8);
     } else {
       bx = Math.round(hole.x + hole.w / 2 - bw / 2);
       bx = Math.max(8, Math.min(vw - bw - 8, bx));
@@ -1840,7 +1833,7 @@ HZ.HUD = (function () {
     return {
       def: def, step: step, hole: hole, bubble: bubble, lines: lines,
       continueBtn: continueBtn,
-      skip: { kind: 'tutorialSkip', x: vw - 64, y: 70, w: 56, h: 20 }
+      skip: { kind: 'tutorialSkip', x: vw - 64, y: panel === 'shop' ? 192 : 70, w: 56, h: 20 }
     };
   }
 
@@ -1884,36 +1877,38 @@ HZ.HUD = (function () {
 
     ctx.save();
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: 'rgba(48,30,17,0.97)',
-      border: 'rgba(242,193,78,0.85)'
+      fill: '#3a2416',
+      border: '#2a1c12',
+      inner: '#f2c14e'
     });
 
-    font(ctx, 11, true);
+    font(ctx, 16, false, 'title');
     ctx.fillStyle = P.yellow;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(G.def.title, b.x + 10, b.y + 16);
+    ctx.fillText(G.def.title, b.x + 10, b.y + 18);
 
     font(ctx, 8, false);
     ctx.fillStyle = P.textDim;
     ctx.textAlign = 'right';
-    ctx.fillText(G.step + '/' + TUTORIAL_STEPS.length, b.x + b.w - 10, b.y + 16);
+    ctx.fillText(G.step + '/' + TUTORIAL_STEPS.length, b.x + b.w - 10, b.y + 18);
 
-    font(ctx, 9, false);
+    font(ctx, 12, false);
     ctx.fillStyle = P.text;
     ctx.textAlign = 'left';
     G.lines.forEach(function (line, i) {
-      ctx.fillText(line, b.x + 10, b.y + 32 + i * 13);
+      ctx.fillText(line, b.x + 10, b.y + 36 + i * 16);
     });
 
     // 继续按钮：矩形只从 G.continueBtn 取，绘制/命中同源
     if (G.continueBtn) {
       const c = G.continueBtn;
       pixelBox(ctx, c.x, c.y, c.w, c.h, {
-        fill: 'rgba(242,193,78,0.92)',
-        border: 'rgba(255,236,200,0.85)'
+        fill: '#f2c14e',
+        border: '#2a1c12',
+        inner: '#fff1b8'
       });
-      font(ctx, 10, true);
+      font(ctx, 12, true);
       ctx.fillStyle = '#3b2416';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1922,10 +1917,11 @@ HZ.HUD = (function () {
 
     const s = G.skip;
     pixelBox(ctx, s.x, s.y, s.w, s.h, {
-      fill: 'rgba(30,19,11,0.92)',
-      border: 'rgba(255,236,200,0.30)'
+      fill: '#2b1c11',
+      border: '#2a1c12',
+      inner: '#5a3a24'
     });
-    font(ctx, 9, true);
+    font(ctx, 12, true);
     ctx.fillStyle = P.textDim;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1958,10 +1954,11 @@ HZ.HUD = (function () {
     const b = L.today;
     const info = HZ.State.checkinState(state, now);
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: 'rgba(48,30,17,0.86)',
-      border: info.signedToday ? 'rgba(232,196,138,0.35)' : 'rgba(242,193,78,0.80)'
+      fill: '#3a2416',
+      border: '#2a1c12',
+      inner: info.signedToday ? '#8d6231' : '#f2c14e'
     });
-    font(ctx, 9, true);
+    font(ctx, 12, true);
     ctx.fillStyle = info.signedToday ? P.textDim : P.yellow;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1993,6 +1990,8 @@ HZ.HUD = (function () {
   }
 
   return {
+    font: font,
+    SIZE: SIZE,
     layout: layout,
     hit: hit,
     draw: draw,
