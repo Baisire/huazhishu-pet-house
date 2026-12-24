@@ -15,7 +15,7 @@ HZ.Mouse = (function () {
     drink: { frames: 2, hold: 2 },
     pet:   { frames: 2, hold: 2 }
   };
-  const ANIM_ALIASES = { run: 'walk', jump: 'pet', happy: 'pet', bath: 'pet', tidy: 'pet' };
+  const ANIM_ALIASES = { run: 'walk', jump: 'pet', happy: 'pet', bath: 'pet', tidy: 'pet', boxtransit: 'walk' };
   const GROUND = {
     yMin: 188,
     yMax: 320,
@@ -37,9 +37,9 @@ HZ.Mouse = (function () {
     return { name: key, frames: ANIMS[key].frames, hold: ANIMS[key].hold };
   }
 
-  function frameKey(m) {
+  function frameKey(m, stateOverride) {
     const coat = normFur(m && m.fur);
-    const a = resolveAnim(m && m.state);
+    const a = resolveAnim(stateOverride || (m && m.state));
     const tick = Math.floor(Math.max(0, (m && m.animT) || 0) * ANIM_FPS);
     const idx = Math.floor(tick / a.hold) % a.frames;
     return 'rat_' + coat + '_' + a.name + '_' + idx;
@@ -65,6 +65,7 @@ HZ.Mouse = (function () {
   }
 
   function boundsAt(y) {
+    if (HZ.RoomNav && HZ.RoomNav.boundsAt) return HZ.RoomNav.boundsAt(y);
     const t = Math.max(0, Math.min(1, (y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin)));
     return {
       left: GROUND.leftAtBack + (GROUND.leftAtFront - GROUND.leftAtBack) * t,
@@ -73,6 +74,7 @@ HZ.Mouse = (function () {
   }
 
   function clampToGround(x, y) {
+    if (HZ.RoomNav && HZ.RoomNav.clampArea) return HZ.RoomNav.clampArea(x, y);
     const cy = Math.max(GROUND.yMin, Math.min(GROUND.yMax, y));
     const bounds = boundsAt(cy);
     return {
@@ -82,12 +84,15 @@ HZ.Mouse = (function () {
   }
 
   function canWalk(x, y) {
+    if (HZ.RoomNav && HZ.RoomNav.canWalkArea) return HZ.RoomNav.canWalkArea(x, y);
     if (y < GROUND.yMin || y > GROUND.yMax) return false;
     const bounds = boundsAt(y);
     return x >= bounds.left && x <= bounds.right;
   }
 
   function walkTo(m, x, y, onArrive) {
+    // 新行走指令优先于未播完的短动作（idle/eat/drink/pet）：清 actT 防止 Mouse.update 被 actT 拦截原地不动
+    m.actT = 0;
     const target = clampToGround(x, y);
     m.targetX = target.x;
     m.targetY = target.y;
@@ -120,13 +125,21 @@ HZ.Mouse = (function () {
 
   function update(m, dt, now) {
     if (m.away) return;
-    m.animT = (m.animT || 0) + dt;
-
     if (m.blink > 0) m.blink -= dt;
     else if (now > m.blinkAt) {
       m.blink = 0.12;
       m.blinkAt = now + 2200 + Math.random() * 3400;
     }
+
+    // A8：轮内奔跑与钻箱过渡期间，坐标与步态时钟由对应状态机按速度推进，避免 walk 到点判定打断
+    if (m.wheelInside || m.state === 'boxtransit') {
+      m.actT = 0;
+      m.targetX = m.x;
+      m.targetY = m.y;
+      return;
+    }
+
+    m.animT = (m.animT || 0) + dt;
 
     if (m.actT > 0) {
       m.actT -= dt * 1000;
@@ -171,7 +184,8 @@ HZ.Mouse = (function () {
     const img = HZ.Assets.get('mouse');
     const ih = img ? (img.naturalHeight || img.height || 1) : 1;
     const iw = img ? (img.naturalWidth || img.width || 1) : 1;
-    const depth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
+    const rawDepth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
+    const depth = Math.max(0, Math.min(1, rawDepth));
     const h = H * (0.92 + depth * 0.14);
     const w = Math.round(h * iw / ih);
     return { x: m.x - w / 2, y: m.y - h, w: w, h: h };
@@ -188,30 +202,41 @@ HZ.Mouse = (function () {
     };
   }
 
-  function draw(ctx, m, now) {
-    if (m.away) return;
+  // opts（可选，A8 轮内/钻箱过渡用）：{ scale, alpha, anim, noShadow }
+  // 不传 opts 时与 A3/A7 完全一致。
+  function draw(ctx, m, now, opts) {
+    if (m.away || (opts && opts.hidden)) return;
 
-    const img = HZ.Assets.get(frameKey(m)) || HZ.Assets.get('mouse');
+    const img = HZ.Assets.get(frameKey(m, opts && opts.anim)) || HZ.Assets.get('mouse');
     if (!img) return;
 
-    const depth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
+    const rawDepth = (m.y - GROUND.yMin) / (GROUND.yMax - GROUND.yMin);
+    const depth = Math.max(0, Math.min(1, rawDepth));
     const rect = visualRect(m);
-    const h = rect.h;
-    const w = rect.w;
+    const scale = (opts && typeof opts.scale === 'number' && isFinite(opts.scale) && opts.scale > 0) ? opts.scale : 1;
+    const alpha = (opts && typeof opts.alpha === 'number' && isFinite(opts.alpha))
+      ? Math.max(0, Math.min(1, opts.alpha)) : 1;
+    const h = rect.h * scale;
+    const w = rect.w * scale;
+    const drawX = (opts && typeof opts.x === 'number' && isFinite(opts.x)) ? opts.x : m.x;
+    const drawY = (opts && typeof opts.y === 'number' && isFinite(opts.y)) ? opts.y : m.y;
 
     // 地面投影
-    ctx.save();
-    ctx.globalAlpha = 0.28;
-    ctx.fillStyle = '#4a2d15';
-    ctx.beginPath();
-    ctx.ellipse(m.x, m.y - 2, w * 0.34, 3 + depth * 1, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    if (!opts || !opts.noShadow) {
+      ctx.save();
+      ctx.globalAlpha = 0.28 * alpha;
+      ctx.fillStyle = '#4a2d15';
+      ctx.beginPath();
+      ctx.ellipse(drawX, drawY - 2, w * 0.34, 3 + depth * 1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.save();
-    ctx.translate(m.x, m.y);
-    ctx.scale(m.facing, 1);
-    ctx.drawImage(img, -w / 2, -h, w, h);
+    ctx.globalAlpha = alpha;
+    ctx.translate(drawX, drawY);
+    ctx.scale(m.facing * scale, scale);
+    ctx.drawImage(img, -w / scale / 2, -h / scale, w / scale, h / scale);
     ctx.restore();
   }
 

@@ -162,11 +162,24 @@ HZ.CONFIG = {
     // 家具合法摆放区间（view/furniture.js 与存档夹紧共用，core 不 import view）
     furnitureBounds: {
       x: { min: 8, max: 632 },
-      // 贴墙件：底边挂墙；topMin 为顶边离画布顶部的最小距离
-      wall: { yMin: 48, yMax: 100, topMin: 8 },
-      // 地面件：落在木屑地面，底边不超过前景栅栏
-      ground: { yMin: 198, yMax: 258, topMin: 104 }
+      // A8 贴墙件：底边挂在压缩后的后墙（y=50..138）上，顶边不低于 HUD 底边
+      wall: { yMin: 92, yMax: 130, topMin: 52 },
+      // A8 地面件：从后墙脚到前缘整块地面可摆，顶边不压 HUD（topMin=56）
+      ground: { yMin: 150, yMax: 308, topMin: 56 }
     },
+    // A8 固定设施布局真源：Scene、RoomNav、Save 共用（保存/摆放底座坐标一致）
+    fixedLayout: [
+      { id: 'wheel',   asset: 'wheel',   h: 84, cx: 106, baseY: 218, standX: 154, standY: 226, label: '跑轮',
+        hit: { shape: 'ellipse', x: 0.02, y: 0.02, w: 0.96, h: 0.94 } },
+      { id: 'bowl',    asset: 'bowl',    h: 23, cx: 200, baseY: 268, standX: 158, standY: 280, label: '食盆',
+        hit: { shape: 'ellipse', x: 0.05, y: 0.05, w: 0.90, h: 0.90, minW: 44, minH: 44 } },
+      { id: 'bottle',  asset: 'bottle',  h: 59, cx: 296, baseY: 218, standX: 256, standY: 230, label: '水瓶',
+        hit: { shape: 'rect', x: 0.18, y: 0.02, w: 0.64, h: 0.96, minW: 44, minH: 44 } },
+      { id: 'hideout', asset: 'hideout', h: 83, cx: 520, baseY: 256, standX: 512, standY: 270, label: '纸箱窝',
+        hit: { shape: 'rect', x: 0.05, y: 0.02, w: 0.90, h: 0.96 } },
+      { id: 'balls',   asset: 'balls',   h: 30, cx: 568, baseY: 288, standX: 520, standY: 298, label: '玩具球',
+        hit: { shape: 'rect', x: 0.04, y: 0.02, w: 0.92, h: 0.96, minW: 44, minH: 44 } }
+    ],
     furniture: [
       {
         // A4：hit 为独立热区 spec（归一化相对图框），由视图层 HZ.Hit 解释
@@ -220,6 +233,18 @@ HZ.CONFIG = {
       }
     ]
   },
+    // A8 纸箱窝内部专属槽位（不属于商店 8 件，独立归一保存到 room.boxInterior.slots）
+  boxInterior: {
+    id: 'fixed_hideout',
+    slots: [
+      { id: 'cushion', name: '软垫', x: 186, y: 230, options: ['奶油软垫', '苔绿绒垫', '陶土圆垫'] },
+      { id: 'blanket', name: '小毯', x: 330, y: 254, options: ['暖阳条纹', '莓果波点', '森林格纹'] },
+      { id: 'dish',    name: '食碟', x: 472, y: 222, options: ['小木碟', '陶土碟', '蓝边碟'] },
+      { id: 'toy',     name: '玩具', x: 132, y: 278, options: ['纸团球', '草编球', '布玩偶'] },
+      { id: 'charm',   name: '挂饰', x: 430, y: 112, options: ['小星挂饰', '干花束', '木风铃'] }
+    ]
+  },
+
 
   // 留存三件套（test-v005）：日常任务 + 7 天签到
   // 任务数值来源：docs/design/06-留存与增长/留存与增长.md 6.2 原表

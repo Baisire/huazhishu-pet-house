@@ -3,6 +3,7 @@
 // v4 新增 progress（引导/签到/日常任务）；v5 新增 work（玩家打工工时）；
 // v6 把单鼠数值升级为 mice[]，顶层 stats/level/exp/cooldowns 仅作运行时别名；
 // v7 每只鼠新增隐藏孤单值 lonely（0–100）。
+// A8（沿用 v7 幂等归一，不强制升版本号）：room 增量补 miceInBox（在纸箱内的鼠）与 boxInterior（纸箱内部 5 槽位布置）。
 // 迁移链保持幂等：任何一版脏档经过 migrate 都能得到合法结构。
 window.HZ = window.HZ || {};
 
@@ -143,8 +144,49 @@ HZ.Save = (function () {
     return list.length ? list[0].id : '';
   }
 
+  function boxSlotDefs() {
+    return (HZ.CONFIG && HZ.CONFIG.boxInterior && HZ.CONFIG.boxInterior.slots) || [
+      { id: 'cushion', options: ['a', 'b', 'c'] },
+      { id: 'blanket', options: ['a', 'b', 'c'] },
+      { id: 'dish', options: ['a', 'b', 'c'] },
+      { id: 'toy', options: ['a', 'b', 'c'] },
+      { id: 'charm', options: ['a', 'b', 'c'] }
+    ];
+  }
+
+  function normalizeBoxInterior(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw) && raw.slots &&
+      typeof raw.slots === 'object' && !Array.isArray(raw.slots)) ? raw.slots : {};
+    const slots = {};
+    boxSlotDefs().forEach(function (def) {
+      const n = Number(src[def.id]);
+      const count = (def.options && def.options.length) || 3;
+      slots[def.id] = isFinite(n) ? ((Math.floor(n) % count + count) % count) : 0;
+    });
+    return { slots: slots };
+  }
+
+  function normalizeMiceInBox(raw, validIds) {
+    const list = Array.isArray(raw) ? raw : [];
+    const seen = {};
+    const out = [];
+    list.forEach(function (id) {
+      if (typeof id !== 'string' || seen[id]) return;
+      if (Array.isArray(validIds) && validIds.length && validIds.indexOf(id) < 0) return;
+      seen[id] = true;
+      out.push(id);
+    });
+    return out;
+  }
+
   function emptyRoom() {
-    return { placed: [], inventory: [], placedEver: [] };
+    return {
+      placed: [],
+      inventory: [],
+      placedEver: [],
+      miceInBox: [],
+      boxInterior: normalizeBoxInterior(null)
+    };
   }
 
   function emptyProgress() {
@@ -186,8 +228,8 @@ HZ.Save = (function () {
     const b = HZ.CONFIG && HZ.CONFIG.economy && HZ.CONFIG.economy.furnitureBounds;
     return b || {
       x: { min: 8, max: 632 },
-      wall: { yMin: 48, yMax: 100, topMin: 8 },
-      ground: { yMin: 198, yMax: 258, topMin: 104 }
+      wall: { yMin: 92, yMax: 130, topMin: 52 },
+      ground: { yMin: 150, yMax: 308, topMin: 56 }
     };
   }
 
@@ -205,7 +247,14 @@ HZ.Save = (function () {
     const zone = def.wall ? b.wall : b.ground;
     const yLo = Math.max(zone.yMin, def.h + zone.topMin);
     const cy = clampAxis(y, yLo, zone.yMax);
-    return { x: cx, y: cy };
+    if (def.wall) {
+      return { x: clampAxis(cx, 42 + half, 598 - half), y: cy };
+    }
+    // 与 RoomNav.canPlaceArea 完全一致的地面侧界公式（避免存档合法但摆放校验拒绝）
+    const t = Math.max(0, Math.min(1, (cy - 138) / (328 - 138)));
+    const leftB = 60 + (40 - 60) * t;
+    const rightB = 580 + (600 - 580) * t;
+    return { x: clampAxis(cx, leftB - 6 + half * 0.72, rightB + 6 - half * 0.72), y: cy };
   }
 
   // 脏档兜底：任何 JSON 内容都不能让绘制/命中抛异常。
@@ -258,7 +307,13 @@ HZ.Save = (function () {
         return true;
       });
 
-    return { placed: placed, inventory: inventory, placedEver: placedEver };
+    return {
+      placed: placed,
+      inventory: inventory,
+      placedEver: placedEver,
+      miceInBox: normalizeMiceInBox(room.miceInBox, null),
+      boxInterior: normalizeBoxInterior(room.boxInterior)
+    };
   }
 
   // ---------------- 探险双槽（v3） ----------------
@@ -539,6 +594,7 @@ HZ.Save = (function () {
     data.mice = normalizeMice(data.mice);
     data.activeMouseId = normalizeActiveMouseId(data.activeMouseId, data.mice);
     data.room = normalizeRoom(data.room);
+    data.room.miceInBox = normalizeMiceInBox(data.room.miceInBox, data.mice.map(function (m) { return m.id; }));
     data.expedition = normalizeExpedition(data.expedition, data.mice);
     data.photos = normalizePhotos(data.photos);
     data.progress = normalizeProgress(data.progress);
@@ -578,6 +634,7 @@ HZ.Save = (function () {
     normalizeMice: normalizeMice,
     normalizeActiveMouseId: normalizeActiveMouseId,
     normalizeRoom: normalizeRoom,
+    normalizeBoxInterior: normalizeBoxInterior,
     normalizeExpedition: normalizeExpedition,
     normalizePhotos: normalizePhotos,
     normalizeProgress: normalizeProgress,

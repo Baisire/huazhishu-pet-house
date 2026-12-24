@@ -65,9 +65,9 @@ HZ.HUD = (function () {
   // 像素风方框：直角 + 2px 深色硬描边 + 1px 内高光 + 2px 实色偏移阴影
   function pixelBox(ctx, x, y, w, h, opts) {
     opts = opts || {};
-    const fill = opts.fill || '#3a2416';
+    const fill = opts.fill || '#5a3a24';
     const border = opts.border || '#2a1c12';
-    const inner = opts.inner || '#8d6231';
+    const inner = opts.inner || '#c89b6a';
     const shadow = opts.shadow || '#1b1108';
 
     ctx.fillStyle = shadow;
@@ -636,13 +636,13 @@ HZ.HUD = (function () {
 
   function buttonBase(ctx, b, ready, lowPulse) {
     pixelBox(ctx, b.x, b.y, b.w, b.h, {
-      fill: ready ? '#4c301f' : '#2b1c11',
+      fill: ready ? '#6b4529' : '#4c3828',
       border: '#2a1c12',
       inner: ready ? '#c89b6a' : '#5a3a24'
     });
 
     // 顶部高光：像素按钮的斜面感
-    ctx.fillStyle = ready ? '#6b4529' : '#3a2416';
+    ctx.fillStyle = ready ? '#8a5c38' : '#5a4433';
     ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, 2);
 
     if (lowPulse) {
@@ -1972,12 +1972,25 @@ HZ.HUD = (function () {
     }
   }
 
-  function draw(ctx, state, L, now, speedMul, tut, mouse) {
+  function draw(ctx, state, L, now, speedMul, tut, mouse, opts) {
+    opts = opts || {};
     drawStats(ctx, state, L, now);
     drawRight(ctx, state, L);
-    drawExpTag(ctx, state, L, now);
-    drawTodayButton(ctx, state, L, now);
-    drawButtons(ctx, state, L, now);
+    if (!opts.hideExpTag) drawExpTag(ctx, state, L, now);
+    if (!opts.hideToday) drawTodayButton(ctx, state, L, now);
+    if (opts.hideBottom) {
+      // 纸箱内部视图：主操作栏替换为内部专属操作条，这里只铺一条与主场景一致的木色底边
+      pixelBox(ctx, 132, (L.buttons[0] ? L.buttons[0].y : 326) + 3, L.vw - 140, 22, {
+        fill: '#5a3a24', inner: '#8d6231'
+      });
+      font(ctx, 8, false);
+      ctx.fillStyle = '#f7e9cf';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('点软垫/小毯躺下 · 下方换款 · 点鼠抚摸 · Esc 返回鼠屋', L.vw / 2 + 60, (L.buttons[0] ? L.buttons[0].y : 326) + 14);
+    } else {
+      drawButtons(ctx, state, L, now);
+    }
     drawSpeed(ctx, L, speedMul);
     drawDev(ctx, L);
     // 引导遮罩在 HUD 之上、弹窗之下；气泡/跳过在弹窗之上（步骤 3/5/6 不被压暗）
