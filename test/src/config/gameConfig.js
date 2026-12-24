@@ -171,9 +171,9 @@ HZ.CONFIG = {
     fixedLayout: [
       { id: 'wheel',   asset: 'wheel',   h: 84, cx: 106, baseY: 218, standX: 154, standY: 226, label: '跑轮',
         hit: { shape: 'ellipse', x: 0.02, y: 0.02, w: 0.96, h: 0.94 } },
-      { id: 'bowl',    asset: 'bowl',    h: 23, cx: 200, baseY: 268, standX: 158, standY: 280, label: '食盆',
+      { id: 'bowl',    asset: 'bowl',    h: 23, cx: 160, baseY: 272, standX: 196, standY: 280, label: '食盆',
         hit: { shape: 'ellipse', x: 0.05, y: 0.05, w: 0.90, h: 0.90, minW: 44, minH: 44 } },
-      { id: 'bottle',  asset: 'bottle',  h: 59, cx: 296, baseY: 218, standX: 256, standY: 230, label: '水瓶',
+      { id: 'bottle',  asset: 'bottle',  h: 59, cx: 466, baseY: 214, standX: 442, standY: 226, label: '水瓶',
         hit: { shape: 'rect', x: 0.18, y: 0.02, w: 0.64, h: 0.96, minW: 44, minH: 44 } },
       { id: 'hideout', asset: 'hideout', h: 83, cx: 520, baseY: 256, standX: 512, standY: 270, label: '纸箱窝',
         hit: { shape: 'rect', x: 0.05, y: 0.02, w: 0.90, h: 0.96 } },

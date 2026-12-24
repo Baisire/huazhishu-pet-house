@@ -734,8 +734,11 @@ window.HZ = window.HZ || {};
     if (!HZ.DEV) return false;
     const L = HZ.HUD.layout(VW, VH);
     if (pointInRect(p, L.speed)) return true;
-    for (let i = 0; i < L.dev.length; i++) {
-      if (pointInRect(p, L.dev[i])) return true;
+    const barOn = HZ.HUD.isDevBarVisible ? HZ.HUD.isDevBarVisible() : true;
+    if (barOn) {
+      for (let i = 0; i < L.dev.length; i++) {
+        if (pointInRect(p, L.dev[i])) return true;
+      }
     }
     return HZ.HUD.getPanel() === 'reset';
   }
@@ -745,10 +748,13 @@ window.HZ = window.HZ || {};
     if (!HZ.DEV) return null;
     const L = HZ.HUD.layout(VW, VH);
     if (pointInRect(p, L.speed)) return { kind: 'speedToggle' };
-    for (let i = 0; i < L.dev.length; i++) {
-      const d = L.dev[i];
-      if (pointInRect(p, d)) {
-        return d.kind === 'panel' ? { kind: 'panel', name: d.name } : { kind: d.kind };
+    const barOn = HZ.HUD.isDevBarVisible ? HZ.HUD.isDevBarVisible() : true;
+    if (barOn) {
+      for (let i = 0; i < L.dev.length; i++) {
+        const d = L.dev[i];
+        if (pointInRect(p, d)) {
+          return d.kind === 'panel' ? { kind: 'panel', name: d.name } : { kind: d.kind };
+        }
       }
     }
     return null;
@@ -1771,6 +1777,7 @@ window.HZ = window.HZ || {};
     endSwing(true);
     cancelDrag();
     HZ.HUD.setPanel(null);
+    if (HZ.Interior && HZ.Interior.setDecorOpen) HZ.Interior.setDecorOpen(false);
     boxPopup = false;
     selectedUid = null;
     ensureRoomBox(state);
@@ -1982,7 +1989,12 @@ window.HZ = window.HZ || {};
   }
 
   function handleInteriorAction(action) {
+    if (action === 'decor') {
+      if (HZ.Interior && HZ.Interior.setDecorOpen) HZ.Interior.setDecorOpen(!HZ.Interior.isDecorOpen());
+      return;
+    }
     if (action === 'cushion' || action === 'blanket' || action === 'dish' || action === 'toy' || action === 'charm') {
+      if (HZ.Interior && HZ.Interior.setDecorOpen) HZ.Interior.setDecorOpen(false);
       if (!HZ.Interior || !HZ.Interior.cycleSlot) return;
       const idx = HZ.Interior.cycleSlot(state, action);
       const def = HZ.Interior.slotDef(action);
@@ -2469,10 +2481,26 @@ window.HZ = window.HZ || {};
     if (HZ.Interior) {
       const ui = HZ.Interior.hitInteriorUI(p.x, p.y);
       if (ui) {
-        if (ui.kind === 'interiorBack') switchView('room');
+        if (ui.kind === 'interiorBack') { HZ.Interior.setDecorOpen(false); switchView('room'); }
+        else if (ui.kind === 'interiorDecorClose') HZ.Interior.setDecorOpen(false);
+        else if (ui.kind === 'interiorDecorSet') {
+          if (HZ.Interior.setSlot(state, ui.slotId, ui.index)) {
+            const def = HZ.Interior.slotDef(ui.slotId);
+            const label = def && def.options[ui.index] ? def.options[ui.index] : '';
+            save();
+            if (label) HZ.Effects.toast('小窝布置：' + label);
+          }
+        } else if (ui.kind === 'interiorNoop') {
+          // 点布置面板空白处只吞掉点击，不移动鼠
+        }
         else if (ui.kind === 'interiorAct') handleInteriorAction(ui.action);
         return;
       }
+    }
+    // 布置面板打开时点外部场景：只收起面板，不穿透触发抚摸/换款/移动
+    if (HZ.Interior && HZ.Interior.isDecorOpen && HZ.Interior.isDecorOpen()) {
+      HZ.Interior.setDecorOpen(false);
+      return;
     }
 
     // 点在箱鼠：切 active 并抚摸/陪玩
@@ -2850,7 +2878,8 @@ window.HZ = window.HZ || {};
   function renderBoxInteriorFrame(c2d, now) {
     c2d.clearRect(0, 0, VW, VH);
     const occ = HZ.Interior ? boxOccupantsForDraw(now) : [];
-    const hoverSlot = (hoverPos && HZ.Interior) ? HZ.Interior.hitSlot(hoverPos.x, hoverPos.y) : null;
+    const decorOpen = !!(HZ.Interior && HZ.Interior.isDecorOpen && HZ.Interior.isDecorOpen());
+    const hoverSlot = (hoverPos && HZ.Interior && !decorOpen && !HZ.HUD.getPanel()) ? HZ.Interior.hitSlot(hoverPos.x, hoverPos.y) : null;
     if (HZ.Interior) {
       // 让刚被抚摸的鼠播一会儿开心帧
       occ.forEach(function (o) {
@@ -2869,8 +2898,11 @@ window.HZ = window.HZ || {};
     }
     HZ.Effects.draw(c2d);
     if (HZ.HUD && HZ.HUD.draw) {
+      const bottomHint = decorOpen
+        ? '布置小窝：点选右侧款式立即生效 ｜ Esc 或点面板外收起'
+        : '返回鼠屋（Esc）：鼠留箱内 ｜ 钻出纸箱：鼠离开小窝';
       HZ.HUD.draw(c2d, state, HZ.HUD.layout(VW, VH), now, speedMul, null, mouse, {
-        hideBottom: true, hideExpTag: true, hideToday: false
+        hideBottom: true, hideExpTag: true, hideToday: false, bottomHint: bottomHint
       });
     }
     drawTransition(c2d);
@@ -3017,9 +3049,20 @@ window.HZ = window.HZ || {};
     window.addEventListener('blur', cancelDrag);
     // 用捕获阶段监听 Esc：部分桌面助手/宿主容器会在冒泡阶段吃掉 Escape，捕获阶段能稳定收到且不阻止后续冒泡
     window.addEventListener('keydown', function (e) {
-      if (!e || e.key !== 'Escape') return;
+      if (!e) return;
+      // F2：调试工具条显隐开关（默认隐藏，仅调试用；不阻止其他页面快捷键）
+      if (e.key === 'F2') {
+        if (HZ.HUD.toggleDevBar) HZ.HUD.toggleDevBar();
+        if (e.preventDefault) e.preventDefault();
+        return;
+      }
+      if (e.key !== 'Escape') return;
       if (viewMode === 'box' || (transition && transition.toMode === 'box')) {
         if (HZ.HUD.getPanel()) { HZ.HUD.setPanel(null); return; }
+        if (HZ.Interior && HZ.Interior.isDecorOpen && HZ.Interior.isDecorOpen()) {
+          HZ.Interior.setDecorOpen(false);
+          return;
+        }
         switchView('room');
         return;
       }
@@ -3042,6 +3085,8 @@ window.HZ = window.HZ || {};
           viewMode: viewMode,
           transition: transition ? { t: transition.t, switched: transition.switched, toMode: transition.toMode } : null,
           panel: HZ.HUD.getPanel ? HZ.HUD.getPanel() : null,
+          devBarVisible: HZ.HUD.isDevBarVisible ? HZ.HUD.isDevBarVisible() : false,
+          decorOpen: !!(HZ.Interior && HZ.Interior.isDecorOpen && HZ.Interior.isDecorOpen()),
           activeId: state.activeMouseId,
           speedMul: speedMul,
           boxPopup: boxPopup,

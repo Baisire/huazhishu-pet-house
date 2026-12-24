@@ -8,6 +8,8 @@ HZ.HUD = (function () {
 
   let panel = null; // null | 'expedition' | 'result' | 'reset' | 'shop' | 'today' | 'work'
   let panelAt = 0;  // 面板打开时间，用于商店底部上滑动画
+  // A8 收尾：左下「存档/读档/重置」工具条默认隐藏（去开发态），仅 F2 / ?devbar=1 调试开关开启
+  let devBarVisible = (typeof location !== 'undefined' && /[?&]devbar=1(?:&|$)/.test(location.search || ''));
   let expTab = 'dispatch'; // 探险面板页签：'dispatch' | 'photos'
   let todayTab = 'checkin'; // 今日面板页签：'checkin' | 'tasks'
   let guideSlot = null;     // 新手引导期间临时开放的探险槽位（'short'）
@@ -550,9 +552,11 @@ HZ.HUD = (function () {
 
     if (HZ.DEV) {
       if (inRect(x, y, L.speed)) return { kind: 'speedToggle' };
-      for (let i = 0; i < L.dev.length; i++) {
-        const d = L.dev[i];
-        if (inRect(x, y, d)) return d.kind === 'panel' ? { kind: 'panel', name: d.name } : { kind: d.kind };
+      if (devBarVisible) {
+        for (let i = 0; i < L.dev.length; i++) {
+          const d = L.dev[i];
+          if (inRect(x, y, d)) return d.kind === 'panel' ? { kind: 'panel', name: d.name } : { kind: d.kind };
+        }
       }
     }
 
@@ -831,7 +835,7 @@ HZ.HUD = (function () {
   }
 
   function drawDev(ctx, L) {
-    if (!HZ.DEV) return;
+    if (!HZ.DEV || !devBarVisible) return;
     L.dev.forEach(function (d) {
       pixelBox(ctx, d.x, d.y, d.w, d.h, {
         fill: '#2b1c11',
@@ -1972,6 +1976,10 @@ HZ.HUD = (function () {
     }
   }
 
+  function isDevBarVisible() { return devBarVisible; }
+  function setDevBarVisible(v) { devBarVisible = !!v; return devBarVisible; }
+  function toggleDevBar() { devBarVisible = !devBarVisible; return devBarVisible; }
+
   function draw(ctx, state, L, now, speedMul, tut, mouse, opts) {
     opts = opts || {};
     drawStats(ctx, state, L, now);
@@ -1987,7 +1995,7 @@ HZ.HUD = (function () {
       ctx.fillStyle = '#f7e9cf';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('点软垫/小毯躺下 · 下方换款 · 点鼠抚摸 · Esc 返回鼠屋', L.vw / 2 + 60, (L.buttons[0] ? L.buttons[0].y : 326) + 14);
+      ctx.fillText(opts.bottomHint || '点软垫/小毯躺下 · 下方换款 · 点鼠抚摸 · Esc 返回鼠屋', L.vw / 2 + 60, (L.buttons[0] ? L.buttons[0].y : 326) + 14);
     } else {
       drawButtons(ctx, state, L, now);
     }
@@ -2014,6 +2022,9 @@ HZ.HUD = (function () {
     getExpTab: getExpTab,
     setTodayTab: setTodayTab,
     getTodayTab: getTodayTab,
+    isDevBarVisible: isDevBarVisible,
+    setDevBarVisible: setDevBarVisible,
+    toggleDevBar: toggleDevBar,
     setGuideUnlock: setGuideUnlock,
     todayLayout: todayLayout,
     tutorialLayout: tutorialLayout,

@@ -19,9 +19,9 @@ HZ.Scene = (function () {
   const PLACEMENTS = [
     { id: 'wheel',   asset: 'wheel',   h: 84,  cx: 106, baseY: 218, standX: 154, standY: 226, label: '跑轮',
       hit: { shape: 'ellipse', x: 0.02, y: 0.02, w: 0.96, h: 0.94 } },
-    { id: 'bowl',    asset: 'bowl',    h: 23,  cx: 200, baseY: 268, standX: 158, standY: 280, label: '食盆',
+    { id: 'bowl',    asset: 'bowl',    h: 23,  cx: 160, baseY: 272, standX: 196, standY: 280, label: '食盆',
       hit: { shape: 'ellipse', x: 0.05, y: 0.05, w: 0.90, h: 0.90, minW: 44, minH: 44 } },
-    { id: 'bottle',  asset: 'bottle',  h: 59,  cx: 296, baseY: 218, standX: 256, standY: 230, label: '水瓶',
+    { id: 'bottle',  asset: 'bottle',  h: 59,  cx: 466, baseY: 214, standX: 442, standY: 226, label: '水瓶',
       hit: { shape: 'rect', x: 0.18, y: 0.02, w: 0.64, h: 0.96, minW: 44, minH: 44 } },
     { id: 'hideout', asset: 'hideout', h: 83,  cx: 520, baseY: 256, standX: 512, standY: 270, label: '纸箱窝',
       hit: { shape: 'rect', x: 0.05, y: 0.02, w: 0.90, h: 0.96 } },
@@ -51,24 +51,54 @@ HZ.Scene = (function () {
     return cv;
   }
 
-  // 硬边像素暗角 + 窗口暖光轻叠层（无模糊渐变）
+  // 硬边像素光照层：4×4 Bayer 有序抖动（2×2 像素方块）实现无矩形边框、无斜纹的柔和明暗过渡
   function buildLight() {
     const cv = document.createElement('canvas');
     cv.width = VW;
     cv.height = VH;
     const g = cv.getContext('2d');
     g.imageSmoothingEnabled = false;
-    // 四角 2x2 像素块棋盘式渐暗（只在最边缘 26px 内）
+    const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    // 后区靠墙的纵深沉降：t 从上往下由强减弱 -> 用 (1-t)^1.5
+    for (let yy = 142; yy < 206; yy += 2) {
+      const t = (yy - 142) / 64;
+      const strength = Math.pow(1 - t, 1.6) * 5; // 0..5 级
+      const thArr = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+      for (let xx = 22; xx < 618; xx += 2) {
+        const f = strength / 5;
+        const k = Math.floor(strength) + (thArr[((yy / 2) & 3) * 4 + ((xx / 2) & 3)] < (strength - Math.floor(strength)) * 16 ? 1 : 0);
+        if (k <= 0) continue;
+        const a = (k / 5) * 0.085;
+        g.fillStyle = 'rgba(70,42,20,' + a.toFixed(3) + ')';
+        g.fillRect(xx, yy, 2, 2);
+      }
+    }
+    // 前缘柔和压暗：越往前越深（0..0.19）
+    for (let yy = 284; yy < 332; yy += 2) {
+      const t = (yy - 284) / 48;
+      const strength = Math.pow(t, 1.4) * 6;
+      for (let xx = 18; xx < 622; xx += 2) {
+        const k = Math.floor(strength) + (bayer[((yy / 2) & 3) * 4 + ((xx / 2) & 3)] < (strength - Math.floor(strength)) * 16 ? 1 : 0);
+        if (k <= 0) continue;
+        const a = (k / 6) * 0.19;
+        g.fillStyle = 'rgba(52,32,18,' + a.toFixed(3) + ')';
+        g.fillRect(xx, yy, 2, 2);
+      }
+    }
+    // 前栏正下方一线贴地柔影（让矮栏落在地面上）
+    g.fillStyle = 'rgba(58,34,16,0.16)';
+    g.fillRect(18, 317, 604, 3);
+    // 四角 2x2 像素块棋盘式渐暗（比初版略宽略深，仍只在最边缘 ~34px 内）
     for (let y = 0; y < VH; y += 2) {
       for (let x = 0; x < VW; x += 2) {
         const dx = Math.min(x, VW - x) / VW;
         const dy = Math.min(y, VH - y) / VH;
-        const edge = Math.min(dx * 1.4, dy);
-        if (edge >= 0.055) continue;
-        const strength = (0.055 - edge) / 0.055;
+        const edge = Math.min(dx * 1.35, dy * 1.15);
+        if (edge >= 0.07) continue;
+        const strength = (0.07 - edge) / 0.07;
         const checker = ((x / 2 + y / 2) % 2 === 0);
         if (strength > 0.55 || (strength > 0.25 && checker)) {
-          g.fillStyle = 'rgba(42,28,18,' + (0.08 + strength * 0.10).toFixed(3) + ')';
+          g.fillStyle = 'rgba(42,26,15,' + (0.10 + strength * 0.13).toFixed(3) + ')';
           g.fillRect(x, y, 2, 2);
         }
       }
@@ -172,12 +202,13 @@ HZ.Scene = (function () {
   // 接触阴影贴地：用底座 footprint 画扁平方块投影，不用大椭圆
   function drawContactShadow(ctx, x, y, w, h) {
     ctx.save();
-    ctx.fillStyle = 'rgba(96,60,30,0.14)';
-    ctx.fillRect(Math.round(x - w / 2) - 4, Math.round(y) + 1, Math.round(w) + 8, Math.max(1, Math.round(h) - 2));
-    ctx.fillStyle = 'rgba(88,52,24,0.22)';
-    ctx.fillRect(Math.round(x - w / 2) - 1, Math.round(y), Math.round(w) + 2, Math.max(1, Math.round(h) - 3));
-    ctx.fillStyle = 'rgba(72,42,20,0.24)';
-    ctx.fillRect(Math.round(x - w * 0.34), Math.round(y) + 1, Math.round(w * 0.68), Math.max(1, Math.round(h * 0.4)));
+    const rx = Math.round(x - w / 2), ry = Math.round(y), rw = Math.max(2, Math.round(w)), rh = Math.max(2, Math.round(h));
+    ctx.fillStyle = 'rgba(92,56,28,0.18)';
+    ctx.fillRect(rx - 5, ry + 1, rw + 10, Math.max(2, rh + 1));
+    ctx.fillStyle = 'rgba(74,42,20,0.30)';
+    ctx.fillRect(rx - 2, ry, rw + 4, Math.max(2, rh - 1));
+    ctx.fillStyle = 'rgba(52,29,13,0.34)';
+    ctx.fillRect(rx + Math.round(rw * 0.14), ry + 1, Math.max(2, Math.round(rw * 0.72)), Math.max(1, Math.round(rh * 0.55)));
     ctx.restore();
   }
 
@@ -203,7 +234,7 @@ HZ.Scene = (function () {
       for (let r = 23; r <= 25; r += 2) {
         const px = Math.round(cx + Math.cos(a) * r);
         const py = Math.round(cy + Math.sin(a) * r);
-        ctx.fillStyle = (r === 23) ? '#b39e79' : '#f6ebd8';
+        ctx.fillStyle = (r === 23) ? '#9a7b51' : '#bfa172';
         ctx.fillRect(px, py, 2, 2);
       }
     }
@@ -335,33 +366,69 @@ HZ.Scene = (function () {
     }
   }
 
-  // 跑轮内奔跑：步态帧序直接绑定轮角（约 6.5 步/秒 @ speed=9），配呼吸起伏与轻量速度线，避免步频过快糊成站桩
+  // 跑轮内奔跑：步态帧序直接绑定轮角；水平条带绕脚底锚点做硬边前倾剪切（前倾 ~11°、脚底贴轮底跑道），
+  // 减弱正面站立感；无 frameKey 桩环境回退单次 Mouse.draw 保持兼容。
   function drawWheelRunner(ctx, rv, wheelAngle) {
     const scale = rv.drawScale || 0.66;
     const cx = typeof rv.drawX === 'number' ? rv.drawX : rv.x;
     const footY = typeof rv.drawY === 'number' ? rv.drawY : rv.y;
     const stepIdx = Math.floor(Math.max(0, wheelAngle || 0) * 0.72) % 4;
-    const bobY = (stepIdx === 1 || stepIdx === 3) ? -1.5 : 0;
+    const bobY = (stepIdx === 1 || stepIdx === 3) ? -0.5 : 0;
+    const groundY = Math.round(footY + 1 + bobY);
     const copy = {};
     for (const k in rv) copy[k] = rv[k];
     copy.x = cx;
-    copy.y = footY + bobY;
+    copy.y = groundY;
     copy.facing = 1;
     copy.animT = stepIdx / 12;
-    HZ.Mouse.draw(ctx, copy, 0, {
-      scale: scale,
-      x: cx,
-      y: footY + bobY,
-      anim: 'walk',
-      noShadow: true
-    });
-    // 轮内左侧 3 粒淡木屑/速度短线，随步态交替闪烁（克制、不盖鼠身）
+
+    if (ctx.imageSmoothingEnabled !== undefined) ctx.imageSmoothingEnabled = false;
+    ctx.save();
+    // 跑道贴脚接触暗部（让爪底压在跑道沟里而不是悬空）
+    ctx.fillStyle = 'rgba(64,38,18,0.30)';
+    ctx.fillRect(Math.round(cx - 13), Math.round(footY), 27, 2);
+    ctx.restore();
+
+    const img = (HZ.Mouse && HZ.Mouse.frameKey && HZ.Assets)
+      ? (HZ.Assets.get(HZ.Mouse.frameKey(copy, 'walk')) || HZ.Assets.get('mouse'))
+      : null;
+    if (img && HZ.Mouse.visualRect && typeof ctx.drawImage === 'function') {
+      const iw = img.naturalWidth || img.width || 300;
+      const ih = img.naturalHeight || img.height || 165;
+      const rect = HZ.Mouse.visualRect({ x: cx, y: footY });
+      const dw = Math.round(rect.w * scale);
+      const dhTotal = rect.h * scale;
+      const bands = 24;
+      const theta = 7 * Math.PI / 180; // 向跑步前进方向（右）轻前倾约 7°（不过度歪斜）
+      const sinT = Math.sin(theta), cosT = Math.cos(theta);
+      for (let b = 0; b < bands; b++) {
+        const sy0 = Math.floor((b / bands) * ih);
+        const sy1 = Math.floor(((b + 1) / bands) * ih);
+        const sh = Math.max(1, sy1 - sy0 + 1);
+        // 条带中点在未旋转局部坐标中的高度（相对脚底，向上为负）
+        const vMid = -dhTotal + ((b + 0.5) / bands) * dhTotal;
+        const dx = -vMid * sinT;
+        const dy = vMid * cosT;
+        const x0 = Math.round(cx + dx - dw / 2 + 1);
+        const y0 = Math.round(groundY + dy);
+        ctx.drawImage(img, 0, sy0, iw, sh, x0, y0, dw, 2);
+      }
+    } else {
+      HZ.Mouse.draw(ctx, copy, 0, {
+        scale: scale,
+        x: cx,
+        y: groundY,
+        anim: 'walk',
+        noShadow: true
+      });
+    }
+    // 轮内左后 3 粒淡木屑/速度短线，随步态交替闪烁（位置落在鼠身后轮腔空地，不盖鼠头）
     const phase = Math.floor(Math.max(0, wheelAngle || 0) * 1.1) % 3;
     ctx.save();
-    ctx.fillStyle = 'rgba(214,184,132,0.85)';
-    const marks = [[-23, -14, 4], [-26, -7, 5], [-21, -3, 3]];
+    ctx.fillStyle = 'rgba(222,192,140,0.80)';
+    const marks = [[-25, -11, 4], [-27, -5, 5], [-24, -1, 3]];
     marks.forEach(function (mk, i) {
-      if (i !== phase) ctx.fillRect(Math.round(cx + mk[0]), Math.round(footY + mk[1]), mk[2], 1);
+      if (i !== phase) ctx.fillRect(Math.round(cx + mk[0]), Math.round(groundY + mk[1]), mk[2], 1);
     });
     ctx.restore();
   }
@@ -412,7 +479,10 @@ HZ.Scene = (function () {
     // 固定物件：跑轮与纸箱拆前后壳，其余单件贴地绘制
     objects.forEach(function (o) {
       if (o.id === 'wheel') {
-        add(o.baseY - 2, function () { drawWheelBack(ctx, o, state, now, fx); });
+        add(o.baseY - 2, function () {
+          drawContactShadow(ctx, o.cx, o.baseY - 2, 86, 11);
+          drawWheelBack(ctx, o, state, now, fx);
+        });
         const riders = Array.isArray(fx.wheelRiders) ? fx.wheelRiders : [];
         if (riders.length) {
           add(o.baseY - 1.8, function () {
@@ -425,7 +495,10 @@ HZ.Scene = (function () {
         }
         add(o.baseY - 1, function () { drawWheelFront(ctx, o, fx); });
       } else if (o.id === 'hideout') {
-        add(o.baseY - 2, function () { drawHideoutBack(ctx, o, state, fx); });
+        add(o.baseY - 2, function () {
+          drawContactShadow(ctx, o.cx, o.baseY - 4, 72, 13);
+          drawHideoutBack(ctx, o, state, fx);
+        });
         if (fx.boxTransit && fx.boxTransit.phase !== 'walk') {
           const bt = fx.boxTransit;
           const inPlane = !!bt.inPlane;
@@ -450,7 +523,10 @@ HZ.Scene = (function () {
       const swing = HZ.Furniture.isSwing(p.itemId);
       const footY = swing ? HZ.Furniture.swingSeat(p, fxS ? fxS.angle : 0).y - 0.01 : p.y;
       add(footY, function () {
-        HZ.Furniture.draw(ctx, p.itemId, p.x, p.y, fxS ? { swingAngle: fxS.angle } : null);
+        const fp = (HZ.RoomNav && HZ.RoomNav.placementFootprint)
+          ? HZ.RoomNav.placementFootprint(p.itemId, p.x, p.y) : { x: p.x - 16, y: p.y - 4, w: 32, h: 6 };
+        drawContactShadow(ctx, fp.x + fp.w / 2, fp.y, fp.w, Math.max(3, Math.min(9, fp.h)));
+        HZ.Furniture.draw(ctx, p.itemId, p.x, p.y, Object.assign({}, fxS ? { swingAngle: fxS.angle } : {}, { shadow: false }));
       });
     });
 

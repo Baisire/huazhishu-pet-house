@@ -148,8 +148,8 @@ HZ.RoomNav = (function () {
     }
     return [
       { id: 'wheel', cx: 106, baseY: 218, w: 66, h: 84 },
-      { id: 'bowl', cx: 200, baseY: 268, w: 29, h: 23 },
-      { id: 'bottle', cx: 296, baseY: 218, w: 18, h: 59 },
+      { id: 'bowl', cx: 160, baseY: 272, w: 29, h: 23 },
+      { id: 'bottle', cx: 466, baseY: 214, w: 18, h: 59 },
       { id: 'hideout', cx: 520, baseY: 256, w: 78, h: 83 },
       { id: 'balls', cx: 568, baseY: 288, w: 61, h: 30 }
     ];
